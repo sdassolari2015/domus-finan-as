@@ -12,6 +12,7 @@ import {
 } from '../types/finance';
 import {
   EXPENSE_CATEGORIES,
+  extractInstallmentFromDescription,
   getEffectiveBlocks,
   getExpenseBoletoSubType,
 } from '../data/initialData';
@@ -144,6 +145,19 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     return isNaN(num) ? 0 : num;
   };
 
+  const handleDescriptionChange = (value: string) => {
+    setDescription(value);
+    const detected = extractInstallmentFromDescription(value);
+    if (detected) {
+      setHasInstallments(true);
+      setCurrentInstallmentStr(String(detected.currentInstallment));
+      setTotalInstallmentsStr(String(detected.totalInstallments));
+      if (blockId === 'outras') {
+        setBoletoSubType('variavel');
+      }
+    }
+  };
+
   const handleSelectBoletoSubType = (sub: BoletoSubType) => {
     setBoletoSubType(sub);
     if (sub === 'fixa' || sub === 'mensal') {
@@ -168,11 +182,26 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         return;
       }
 
+      let effectiveHasInstallments = hasInstallments;
       let currInst: number | null = null;
       let totalInst: number | null = null;
-      if (hasInstallments) {
-        currInst = parseInt(currentInstallmentStr, 10) || 1;
-        totalInst = parseInt(totalInstallmentsStr, 10) || 1;
+
+      if (!effectiveHasInstallments) {
+        const detected = extractInstallmentFromDescription(description);
+        if (detected) {
+          effectiveHasInstallments = true;
+          currInst = detected.currentInstallment;
+          totalInst = detected.totalInstallments;
+        }
+      }
+
+      if (effectiveHasInstallments) {
+        if (currInst === null) {
+          currInst = parseInt(currentInstallmentStr, 10) || 1;
+        }
+        if (totalInst === null) {
+          totalInst = parseInt(totalInstallmentsStr, 10) || 1;
+        }
         if (currInst > totalInst) {
           setErrorMsg('A parcela atual não pode ser maior que o total de parcelas.');
           return;
@@ -181,15 +210,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
       const resolvedBoletoSubType: BoletoSubType | undefined =
         blockId === 'outras'
-          ? hasInstallments
+          ? effectiveHasInstallments
             ? 'variavel'
             : boletoSubType
           : undefined;
 
       const isRecurring =
-        blockId === 'outras'
-          ? resolvedBoletoSubType === 'fixa'
-          : !hasInstallments;
+        blockId === 'outras' &&
+        !effectiveHasInstallments &&
+        resolvedBoletoSubType === 'fixa';
 
       onSaveExpense(
         {
@@ -362,7 +391,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     type="text"
                     placeholder="Ex: Fit Energia, Consórcio..."
                     value={description}
-                    onChange={(e) => setDescription(e.target.value)}
+                    onChange={(e) => handleDescriptionChange(e.target.value)}
                     className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
                 </div>
@@ -450,33 +479,46 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 </div>
 
                 {hasInstallments && (
-                  <div className="grid grid-cols-2 gap-4 p-3 bg-slate-50 border border-slate-200 rounded-lg mt-2">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">
-                        Parcela Atual
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={999}
-                        value={currentInstallmentStr}
-                        onChange={(e) => setCurrentInstallmentStr(e.target.value)}
-                        className="w-full px-3 py-1.5 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-md"
-                      />
+                  <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-lg mt-2 space-y-2.5">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Parcela Atual
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={999}
+                          value={currentInstallmentStr}
+                          onChange={(e) => setCurrentInstallmentStr(e.target.value)}
+                          className="w-full px-3 py-1.5 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-md"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Total de Parcelas
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={999}
+                          value={totalInstallmentsStr}
+                          onChange={(e) => setTotalInstallmentsStr(e.target.value)}
+                          className="w-full px-3 py-1.5 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-md"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">
-                        Total de Parcelas
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={999}
-                        value={totalInstallmentsStr}
-                        onChange={(e) => setTotalInstallmentsStr(e.target.value)}
-                        className="w-full px-3 py-1.5 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-md"
-                      />
-                    </div>
+                    <p className="text-[11px] text-emerald-900 font-medium leading-snug">
+                      Ao salvar, as próximas parcelas (
+                      {Math.min(
+                        (parseInt(currentInstallmentStr, 10) || 1) + 1,
+                        parseInt(totalInstallmentsStr, 10) || 1
+                      )}
+                      /{parseInt(totalInstallmentsStr, 10) || 1} até{' '}
+                      {parseInt(totalInstallmentsStr, 10) || 1}/
+                      {parseInt(totalInstallmentsStr, 10) || 1}) serão lançadas automaticamente
+                      nas abas dos meses seguintes.
+                    </p>
                   </div>
                 )}
               </div>

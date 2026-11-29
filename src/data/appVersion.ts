@@ -5,14 +5,24 @@ export interface AppReleaseNote {
   changes: string[];
 }
 
-export const CURRENT_APP_VERSION = '3.0.0';
+export const CURRENT_APP_VERSION = '3.1.0';
 export const PERMANENT_APP_LINK = 'https://domus-finan-as.vercel.app';
-export const STANDALONE_CACHE_NAME = 'domus-standalone-cache-v3.0.0';
+export const STANDALONE_CACHE_NAME = 'domus-standalone-cache-v3.1.0';
 
 export const APP_RELEASES: AppReleaseNote[] = [
   {
-    version: '3.0.0',
+    version: '3.1.0',
     releaseDate: 'Versão Atual',
+    title: 'Abas de Cada Mês & Lançamento Automático de Parcelas Futuras',
+    changes: [
+      'Barra de Abas de Cada Mês: Navegue entre os meses (Out/26, Nov/26, Dez/26, Jan/27...) com 1 clique igual a abas de planilha e veja o contador de contas parceladas em cada mês.',
+      'Avanço e Projeção Automática de Parcelas: Ao lançar ou editar qualquer conta parcelada (ex: 1/12, 2/20, 1/3), o sistema projeta automaticamente as parcelas seguintes nos meses futuros alterando o número da parcela (2/12, 3/12... até encerrar).',
+      'Sincronização Inteligente no Botão Gerar Próximo Mês: Mesmo que o mês seguinte já tenha sido aberto antes, novas contas parceladas adicionadas no mês atual são sincronizadas automaticamente em todos os meses seguintes.',
+    ],
+  },
+  {
+    version: '3.0.0',
+    releaseDate: 'Versão Anterior',
     title: 'Visual Mais Limpo, Conexão WhatsApp Simplificada & Link Oficial GitHub/Vercel',
     changes: [
       'Conexão WhatsApp Simplificada: Removidas caixas duplicadas de QR Code, tutoriais antigos da Meta, URL de Webhook e botões de configuração já concluídos — mantendo apenas status direto e troca rápida de token recolhida.',

@@ -568,15 +568,18 @@ function extractInstallmentsFromText(rawText: string): {
   amountIsPerInstallment: boolean;
 } {
   const norm = normalizeText(rawText);
+  const cleanedForInstallments = norm
+    .replace(/\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/g, ' ')
+    .replace(/\b(?:dia|vence|vencimento)\s*(?:dia\s*)?\d{1,2}\/\d{1,2}\b/g, ' ');
 
   // Pattern 1: "parcela 2 de 10", "2/10", "parcela 3/12"
-  const slashMatch = norm.match(/\b(?:parcela\s*)?(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})\b/);
+  const slashMatch = cleanedForInstallments.match(
+    /\b(?:parcela\s*)?(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})\b/
+  );
   if (slashMatch) {
     const curr = parseInt(slashMatch[1], 10);
     const tot = parseInt(slashMatch[2], 10);
-    // Avoid mistaking dates like "25/11" for installments unless curr <= tot and tot >= 2 and tot <= 72 and curr <= 72
-    const looksLikeDate = /\b(?:dia|em|vence|vencimento|para)\s+\d{1,2}\/\d{1,2}\b/.test(norm);
-    if (!looksLikeDate && curr >= 1 && tot >= 2 && curr <= tot && tot <= 72) {
+    if (curr >= 1 && tot >= 2 && curr <= tot && tot <= 120) {
       return {
         currentInstallment: curr,
         totalInstallments: tot,
@@ -591,7 +594,7 @@ function extractInstallmentsFromText(rawText: string): {
   );
   if (timesMatch) {
     const tot = parseInt(timesMatch[1], 10);
-    if (tot >= 2 && tot <= 72) {
+    if (tot >= 2 && tot <= 120) {
       const hasPerInstallmentDe = /\b\d{1,2}\s*(?:x|vezes|parcelas?)\s+de\s+(?:r\$\s*)?\d/.test(norm);
       return {
         currentInstallment: 1,
@@ -1335,59 +1338,119 @@ REGRAS OBRIGATÓRIAS:
   let savedToCloud = false;
   try {
     if (rawLedgers.length > 0) {
+      const baseExpId = `exp-wa-${Date.now()}`;
+      const [activeYearNum, activeMonthNum] = activeMonthKey
+        .split('-')
+        .map((n) => parseInt(n, 10));
+
       const updatedLedgers = rawLedgers.map((ledgerObj) => {
-        if (ledgerObj.monthKey !== activeMonthKey) return ledgerObj;
+        const ledgerMonthKey = String(ledgerObj.monthKey || '');
+        if (ledgerMonthKey === activeMonthKey) {
+          const incomes = Array.isArray(ledgerObj.incomes) ? [...ledgerObj.incomes] : [];
+          let expenses = Array.isArray(ledgerObj.expenses) ? [...ledgerObj.expenses] : [];
 
-        const incomes = Array.isArray(ledgerObj.incomes) ? [...ledgerObj.incomes] : [];
-        let expenses = Array.isArray(ledgerObj.expenses) ? [...ledgerObj.expenses] : [];
+          if (transactionType === 'income') {
+            incomes.push({
+              id: `inc-wa-${Date.now()}`,
+              person,
+              description,
+              amount,
+              date,
+            });
+          } else if (action === 'mark_existing_paid' && matchedExpense) {
+            expenses = expenses.map((e: Record<string, unknown>) =>
+              e.id === matchedExpense.id
+                ? {
+                    ...e,
+                    status: 'Pago',
+                    notes: e.notes
+                      ? `${String(e.notes)} · Baixa ${paymentMethodLabel} via WhatsApp`
+                      : `Baixa ${paymentMethodLabel} via WhatsApp (${params.senderName})`,
+                  }
+                : e
+            );
+          } else {
+            const noteParts = [
+              `${paymentMethodLabel} via WhatsApp${params.isAudio ? ' (Áudio)' : ''} (${params.senderName})`,
+              audioTranscript ? `"${audioTranscript.slice(0, 90)}"` : '',
+            ].filter(Boolean);
 
-        if (transactionType === 'income') {
-          incomes.push({
-            id: `inc-wa-${Date.now()}`,
-            person,
-            description,
-            amount,
-            date,
-          });
-        } else if (action === 'mark_existing_paid' && matchedExpense) {
-          expenses = expenses.map((e: Record<string, unknown>) =>
-            e.id === matchedExpense.id
-              ? {
-                  ...e,
-                  status: 'Pago',
-                  notes: e.notes
-                    ? `${String(e.notes)} · Baixa ${paymentMethodLabel} via WhatsApp`
-                    : `Baixa ${paymentMethodLabel} via WhatsApp (${params.senderName})`,
-                }
-              : e
-          );
-        } else {
-          const noteParts = [
-            `${paymentMethodLabel} via WhatsApp${params.isAudio ? ' (Áudio)' : ''} (${params.senderName})`,
-            audioTranscript ? `"${audioTranscript.slice(0, 90)}"` : '',
-          ].filter(Boolean);
+            expenses.push({
+              id: baseExpId,
+              description,
+              dueDate: date,
+              currentInstallment,
+              totalInstallments,
+              amount,
+              status,
+              blockId,
+              category,
+              isRecurringFixed:
+                blockId === 'outras' && !totalInstallments && boletoSubType === 'fixa',
+              boletoSubType:
+                blockId === 'outras'
+                  ? totalInstallments
+                    ? 'variavel'
+                    : boletoSubType
+                  : undefined,
+              notes: noteParts.join(' · ').slice(0, 180),
+            });
+          }
 
-          expenses.push({
-            id: `exp-wa-${Date.now()}`,
-            description,
-            dueDate: date,
-            currentInstallment,
-            totalInstallments,
-            amount,
-            status,
-            blockId,
-            category,
-            isRecurringFixed: boletoSubType === 'fixa',
-            boletoSubType,
-            notes: noteParts.join(' · ').slice(0, 180),
-          });
+          return {
+            ...ledgerObj,
+            incomes: incomes.slice(0, 100),
+            expenses: expenses.slice(0, 300),
+          };
         }
 
-        return {
-          ...ledgerObj,
-          incomes: incomes.slice(0, 100),
-          expenses: expenses.slice(0, 300),
-        };
+        if (
+          transactionType === 'expense' &&
+          action !== 'mark_existing_paid' &&
+          currentInstallment &&
+          totalInstallments &&
+          currentInstallment < totalInstallments &&
+          ledgerMonthKey > activeMonthKey
+        ) {
+          const [targetY, targetM] = ledgerMonthKey
+            .split('-')
+            .map((n) => parseInt(n, 10));
+          const monthOffset =
+            (targetY - activeYearNum) * 12 + (targetM - activeMonthNum);
+          const projectedInst = currentInstallment + monthOffset;
+          if (monthOffset >= 1 && projectedInst <= totalInstallments) {
+            const expenses = Array.isArray(ledgerObj.expenses)
+              ? [...ledgerObj.expenses]
+              : [];
+            const dayPart = (date.split('-')[2] || '10').slice(0, 2);
+            const maxDay = new Date(targetY, targetM, 0).getDate();
+            const safeDay = String(
+              Math.min(Math.max(1, parseInt(dayPart, 10) || 10), maxDay)
+            ).padStart(2, '0');
+            const projectedDate = `${targetY}-${String(targetM).padStart(2, '0')}-${safeDay}`;
+
+            expenses.push({
+              id: `${baseExpId}-${ledgerMonthKey}`.slice(0, 56),
+              description,
+              dueDate: projectedDate,
+              currentInstallment: projectedInst,
+              totalInstallments,
+              amount,
+              status: 'Pendente',
+              blockId,
+              category,
+              isRecurringFixed: false,
+              boletoSubType: blockId === 'outras' ? 'variavel' : undefined,
+              notes: `${paymentMethodLabel} via WhatsApp (${params.senderName})`,
+            });
+            return {
+              ...ledgerObj,
+              expenses: expenses.slice(0, 300),
+            };
+          }
+        }
+
+        return ledgerObj;
       });
 
       const instLabel =

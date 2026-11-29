@@ -26,8 +26,12 @@ import {
 } from './types/finance';
 import {
   INITIAL_OCTOBER_2026,
+  formatShortMonthTab,
   generateNextMonthLedger,
   getEffectiveBlocks,
+  getNextCalendarMonthInfo,
+  removeExpenseSeriesFromLedgers,
+  syncInstallmentsAcrossLedgers,
 } from './data/initialData';
 import {
   calculateFinancialSummary,
@@ -102,7 +106,7 @@ export default function App() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+          return syncInstallmentsAcrossLedgers(parsed).ledgers;
         }
       }
     } catch {
@@ -254,7 +258,16 @@ export default function App() {
 
     const unsubscribe = subscribeToHouseholdCloud(
       (cloudLedgers) => {
-        setLedgers(cloudLedgers);
+        const { ledgers: syncedLedgers, changed } =
+          syncInstallmentsAcrossLedgers(cloudLedgers);
+        setLedgers(syncedLedgers);
+        if (changed) {
+          void saveHouseholdStateToCloud(
+            syncedLedgers,
+            syncedLedgers[0]?.monthKey || '2026-10',
+            'Parcelas sincronizadas automaticamente entre meses'
+          ).catch(() => {});
+        }
       },
       (workspaceState) => {
         if (workspaceState.activeMonthKey) {
@@ -303,11 +316,21 @@ export default function App() {
     setCloudStatus('connecting');
     try {
       const latestSnapshot = await fetchLatestHouseholdStateFromServer();
-      setLedgers(latestSnapshot.ledgers);
+      const { ledgers: syncedLedgers, changed } = syncInstallmentsAcrossLedgers(
+        latestSnapshot.ledgers
+      );
+      setLedgers(syncedLedgers);
       setActiveMonthKey(latestSnapshot.workspace.activeMonthKey);
       setLastCloudAction(latestSnapshot.workspace.lastAction);
       setLastCloudTime(latestSnapshot.workspace.updatedAt || new Date());
       setCloudStatus('synced');
+      if (changed) {
+        void saveHouseholdStateToCloud(
+          syncedLedgers,
+          latestSnapshot.workspace.activeMonthKey,
+          'Parcelas sincronizadas automaticamente entre meses'
+        ).catch(() => {});
+      }
       showToast(
         `Login Google aprovado (${approvedEntry.memberProfile})! Planilha sincronizada com a nuvem.`
       );
@@ -322,11 +345,21 @@ export default function App() {
     setCloudStatus('connecting');
     try {
       const latestSnapshot = await fetchLatestHouseholdStateFromServer();
-      setLedgers(latestSnapshot.ledgers);
+      const { ledgers: syncedLedgers, changed } = syncInstallmentsAcrossLedgers(
+        latestSnapshot.ledgers
+      );
+      setLedgers(syncedLedgers);
       setActiveMonthKey(latestSnapshot.workspace.activeMonthKey);
       setLastCloudAction(latestSnapshot.workspace.lastAction);
       setLastCloudTime(latestSnapshot.workspace.updatedAt || new Date());
       setCloudStatus('synced');
+      if (changed) {
+        void saveHouseholdStateToCloud(
+          syncedLedgers,
+          latestSnapshot.workspace.activeMonthKey,
+          'Parcelas sincronizadas automaticamente entre meses'
+        ).catch(() => {});
+      }
       showToast('Dados recarregados da nuvem com sucesso!');
     } catch {
       setCloudStatus('error');
@@ -497,44 +530,158 @@ export default function App() {
     expenseData: Omit<ExpenseItem, 'id'>,
     existingId?: string
   ) => {
+    const isInstallment =
+      expenseData.currentInstallment !== null &&
+      expenseData.totalInstallments !== null &&
+      expenseData.totalInstallments > 0;
+    const remainingInstallments =
+      isInstallment &&
+      expenseData.currentInstallment &&
+      expenseData.totalInstallments
+        ? Math.max(
+            0,
+            expenseData.totalInstallments - expenseData.currentInstallment
+          )
+        : 0;
+
     if (existingId) {
-      mutateAndSyncCurrentLedger(
-        (ledger) => ({
-          ...ledger,
-          expenses: ledger.expenses.map((exp) =>
-            exp.id === existingId ? { ...expenseData, id: existingId } : exp
-          ),
-        }),
-        `Despesa editada: ${expenseData.description} (${formatCurrency(expenseData.amount)})`
+      const previousExpense =
+        currentLedger.expenses.find((e) => e.id === existingId) || {
+          ...expenseData,
+          id: existingId,
+        };
+      const updatedExpense: ExpenseItem = { ...expenseData, id: existingId };
+      const rawLedgers = ledgers.map((l) =>
+        l.monthKey === currentLedger.monthKey
+          ? {
+              ...l,
+              expenses: l.expenses.map((exp) =>
+                exp.id === existingId ? updatedExpense : exp
+              ),
+            }
+          : l
       );
-      showToast(`Despesa "${expenseData.description}" atualizada na nuvem.`);
+
+      const { ledgers: syncedLedgers } = syncInstallmentsAcrossLedgers(
+        rawLedgers,
+        {
+          ensureMonthsCountAhead:
+            remainingInstallments > 0
+              ? {
+                  fromMonthKey: currentLedger.monthKey,
+                  count: Math.min(remainingInstallments, 6),
+                }
+              : undefined,
+          editedExpense: {
+            sourceMonthKey: currentLedger.monthKey,
+            previousExpense,
+            updatedExpense,
+          },
+        }
+      );
+
+      const taggedAction = withUserPrefix(
+        `Despesa editada: ${expenseData.description} (${formatCurrency(
+          expenseData.amount
+        )})`
+      );
+      setLedgers(syncedLedgers);
+      setCloudStatus('saving');
+      setLastCloudAction(taggedAction);
+      setLastCloudTime(new Date());
+
+      saveHouseholdStateToCloud(
+        syncedLedgers,
+        currentLedger.monthKey,
+        taggedAction
+      )
+        .then(() => setCloudStatus('synced'))
+        .catch(() => setCloudStatus('error'));
+
+      showToast(
+        remainingInstallments > 0
+          ? `Despesa "${expenseData.description}" atualizada e parcelas seguintes sincronizadas nas abas futuras!`
+          : `Despesa "${expenseData.description}" atualizada na nuvem.`
+      );
     } else {
       const newId = `exp-${Date.now()}`;
-      mutateAndSyncCurrentLedger(
-        (ledger) => ({
-          ...ledger,
-          expenses: [...ledger.expenses, { ...expenseData, id: newId }],
-        }),
-        `Novo gasto: ${expenseData.description} (${formatCurrency(expenseData.amount)})`
+      const newExpense: ExpenseItem = { ...expenseData, id: newId };
+      const rawLedgers = ledgers.map((l) =>
+        l.monthKey === currentLedger.monthKey
+          ? { ...l, expenses: [...l.expenses, newExpense] }
+          : l
       );
+
+      const { ledgers: syncedLedgers } = syncInstallmentsAcrossLedgers(
+        rawLedgers,
+        {
+          ensureMonthsCountAhead:
+            remainingInstallments > 0
+              ? {
+                  fromMonthKey: currentLedger.monthKey,
+                  count: Math.min(remainingInstallments, 6),
+                }
+              : undefined,
+        }
+      );
+
+      const taggedAction = withUserPrefix(
+        `Novo gasto: ${expenseData.description} (${formatCurrency(
+          expenseData.amount
+        )})`
+      );
+      setLedgers(syncedLedgers);
+      setCloudStatus('saving');
+      setLastCloudAction(taggedAction);
+      setLastCloudTime(new Date());
+
+      saveHouseholdStateToCloud(
+        syncedLedgers,
+        currentLedger.monthKey,
+        taggedAction
+      )
+        .then(() => setCloudStatus('synced'))
+        .catch(() => setCloudStatus('error'));
+
       showToast(
-        `Despesa "${expenseData.description}" salva automaticamente na nuvem.`
+        remainingInstallments > 0
+          ? `Despesa "${expenseData.description}" (${expenseData.currentInstallment}/${expenseData.totalInstallments}) lançada com próximas parcelas projetadas automaticamente!`
+          : `Despesa "${expenseData.description}" salva automaticamente na nuvem.`
       );
     }
   };
 
   const handleDeleteExpense = (expenseId: string) => {
     const target = currentLedger.expenses.find((e) => e.id === expenseId);
-    mutateAndSyncCurrentLedger(
-      (ledger) => ({
-        ...ledger,
-        expenses: ledger.expenses.filter((exp) => exp.id !== expenseId),
-      }),
-      target ? `Despesa excluída: ${target.description}` : 'Despesa excluída'
+    if (!target) return;
+
+    const nextLedgers = removeExpenseSeriesFromLedgers(
+      ledgers,
+      currentLedger.monthKey,
+      target
     );
-    if (target) {
-      showToast(`Despesa "${target.description}" removida da nuvem.`);
-    }
+    const taggedAction = withUserPrefix(
+      `Despesa excluída: ${target.description}`
+    );
+
+    setLedgers(nextLedgers);
+    setCloudStatus('saving');
+    setLastCloudAction(taggedAction);
+    setLastCloudTime(new Date());
+
+    saveHouseholdStateToCloud(nextLedgers, currentLedger.monthKey, taggedAction)
+      .then(() => setCloudStatus('synced'))
+      .catch(() => setCloudStatus('error'));
+
+    const isInstallment =
+      target.currentInstallment !== null &&
+      target.totalInstallments !== null &&
+      target.totalInstallments > 0;
+    showToast(
+      isInstallment
+        ? `Parcelamento "${target.description}" removido deste mês e das abas futuras pendentes.`
+        : `Despesa "${target.description}" removida da nuvem.`
+    );
   };
 
   const handleSaveIncome = (
@@ -579,27 +726,70 @@ export default function App() {
     showToast('Entrada removida e sincronizada na nuvem.');
   };
 
-  const handleGenerateNextMonth = () => {
-    const nextMonthNum = currentLedger.month === 12 ? 1 : currentLedger.month + 1;
-    const nextYearNum =
-      currentLedger.month === 12 ? currentLedger.year + 1 : currentLedger.year;
-    const targetKey = `${nextYearNum}-${String(nextMonthNum).padStart(2, '0')}`;
+  const handleGenerateNextMonth = (fromLatest = false) => {
+    const sortedLedgers = [...ledgers].sort((a, b) =>
+      a.monthKey.localeCompare(b.monthKey)
+    );
+    const baseLedger = fromLatest
+      ? sortedLedgers[sortedLedgers.length - 1] || currentLedger
+      : currentLedger;
 
-    const existing = ledgers.find((l) => l.monthKey === targetKey);
+    const nextInfo = getNextCalendarMonthInfo(
+      baseLedger.year,
+      baseLedger.month
+    );
+    const existing = sortedLedgers.find(
+      (l) => l.monthKey === nextInfo.monthKey
+    );
+
     if (existing) {
-      handleSelectMonth(existing.monthKey);
-      showToast(`Alternado para ${existing.label}.`);
+      const { ledgers: syncedLedgers, changed } =
+        syncInstallmentsAcrossLedgers(sortedLedgers);
+      setLedgers(syncedLedgers);
+      setActiveMonthKey(existing.monthKey);
+
+      const actionText = withUserPrefix(
+        changed
+          ? `Parcelas sincronizadas em ${existing.label}`
+          : `Visualizando ${existing.label}`
+      );
+      setLastCloudAction(actionText);
+      setLastCloudTime(new Date());
+
+      if (changed) {
+        setCloudStatus('saving');
+        saveHouseholdStateToCloud(
+          syncedLedgers,
+          existing.monthKey,
+          actionText
+        )
+          .then(() => setCloudStatus('synced'))
+          .catch(() => setCloudStatus('error'));
+        showToast(
+          `Parcelas atualizadas automaticamente em ${existing.label}!`
+        );
+      } else {
+        void saveHouseholdStateToCloud(
+          syncedLedgers,
+          existing.monthKey,
+          actionText
+        ).catch(() => {});
+        showToast(`Alternado para ${existing.label} (parcelas em dia).`);
+      }
       return;
     }
 
-    const generated = generateNextMonthLedger(currentLedger);
-    const nextLedgers = [...ledgers, generated];
+    const generated = generateNextMonthLedger(baseLedger);
+    const { ledgers: nextLedgers } = syncInstallmentsAcrossLedgers([
+      ...sortedLedgers,
+      generated,
+    ]);
     setLedgers(nextLedgers);
     setActiveMonthKey(generated.monthKey);
     setCloudStatus('saving');
 
     const actionText = withUserPrefix(
-      `Gerado ${generated.label} a partir de ${currentLedger.label}`
+      `Gerado ${generated.label} a partir de ${baseLedger.label}`
     );
     setLastCloudAction(actionText);
     setLastCloudTime(new Date());
@@ -608,14 +798,17 @@ export default function App() {
       .then(() => setCloudStatus('synced'))
       .catch(() => setCloudStatus('error'));
 
-    const finishedCount = generated.completedInstallmentsFromPrev?.length || 0;
+    const targetGenerated =
+      nextLedgers.find((l) => l.monthKey === generated.monthKey) || generated;
+    const finishedCount =
+      targetGenerated.completedInstallmentsFromPrev?.length || 0;
     if (finishedCount > 0) {
       showToast(
-        `${generated.label} gerado e salvo na nuvem! ${finishedCount} parcelamento(s) encerraram.`
+        `${targetGenerated.label} gerado! ${finishedCount} parcelamento(s) encerraram no mês anterior.`
       );
     } else {
       showToast(
-        `${generated.label} gerado e salvo na nuvem com avanço automático de parcelas.`
+        `${targetGenerated.label} gerado com avanço automático do número das parcelas.`
       );
     }
   };
@@ -756,6 +949,15 @@ export default function App() {
       return;
     }
 
+    const isInstallment =
+      parsed.currentInstallment !== null &&
+      parsed.totalInstallments !== null &&
+      parsed.totalInstallments > 0;
+    const remainingInstallments =
+      isInstallment && parsed.currentInstallment && parsed.totalInstallments
+        ? Math.max(0, parsed.totalInstallments - parsed.currentInstallment)
+        : 0;
+
     const newExpense: ExpenseItem = {
       id: `exp-pix-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       description: parsed.description,
@@ -766,20 +968,58 @@ export default function App() {
       status: parsed.status,
       blockId: parsed.blockId,
       category: parsed.category,
-      isRecurringFixed: parsed.boletoSubType === 'fixa',
-      boletoSubType: parsed.boletoSubType,
+      isRecurringFixed:
+        parsed.blockId === 'outras' &&
+        !isInstallment &&
+        parsed.boletoSubType === 'fixa',
+      boletoSubType:
+        parsed.blockId === 'outras'
+          ? isInstallment
+            ? 'variavel'
+            : parsed.boletoSubType
+          : undefined,
       notes: `Lançado via ${sourceLabel}`,
     };
 
-    mutateAndSyncCurrentLedger(
-      (ledger) => ({
-        ...ledger,
-        expenses: [...ledger.expenses, newExpense],
-      }),
+    const rawLedgers = ledgers.map((l) =>
+      l.monthKey === currentLedger.monthKey
+        ? { ...l, expenses: [...l.expenses, newExpense] }
+        : l
+    );
+
+    const { ledgers: syncedLedgers } = syncInstallmentsAcrossLedgers(
+      rawLedgers,
+      {
+        ensureMonthsCountAhead:
+          remainingInstallments > 0
+            ? {
+                fromMonthKey: currentLedger.monthKey,
+                count: Math.min(remainingInstallments, 6),
+              }
+            : undefined,
+      }
+    );
+
+    const taggedAction = withUserPrefix(
       `${sourceLabel} — ${parsed.description} (${formatCurrency(parsed.amount)})`
     );
+    setLedgers(syncedLedgers);
+    setCloudStatus('saving');
+    setLastCloudAction(taggedAction);
+    setLastCloudTime(new Date());
+
+    saveHouseholdStateToCloud(
+      syncedLedgers,
+      currentLedger.monthKey,
+      taggedAction
+    )
+      .then(() => setCloudStatus('synced'))
+      .catch(() => setCloudStatus('error'));
+
     showToast(
-      `Lançado automaticamente em ${parsed.destinationLabel}: ${parsed.description} (${formatCurrency(parsed.amount)})`
+      remainingInstallments > 0
+        ? `Lançado em ${parsed.destinationLabel}: ${parsed.description} (${parsed.currentInstallment}/${parsed.totalInstallments}) com próximas parcelas lançadas automaticamente!`
+        : `Lançado automaticamente em ${parsed.destinationLabel}: ${parsed.description} (${formatCurrency(parsed.amount)})`
     );
   };
 
@@ -1035,9 +1275,71 @@ export default function App() {
         ))}
       </div>
 
-      {/* Workspace Context & Month Toolbar */}
-      <div className="bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 py-3">
-        <div className="w-full flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      {/* Workspace Context & Month Tabs Toolbar */}
+      <div className="bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 py-3 space-y-2.5">
+        {/* Horizontal Month Tabs Bar (Abas de Cada Mês) */}
+        <div className="w-full flex items-center gap-1.5 overflow-x-auto pb-1">
+          <span className="inline-flex items-center gap-1.5 pr-2 text-xs font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap shrink-0">
+            <Calendar className="w-3.5 h-3.5 text-emerald-700" />
+            Meses:
+          </span>
+          {ledgers.map((l) => {
+            const isActive = l.monthKey === currentLedger.monthKey;
+            const installmentCount = l.expenses.filter(
+              (e) =>
+                e.currentInstallment !== null &&
+                e.totalInstallments !== null &&
+                e.totalInstallments > 0
+            ).length;
+            return (
+              <button
+                key={l.monthKey}
+                type="button"
+                onClick={() => handleSelectMonth(l.monthKey)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                    : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 hover:text-slate-900'
+                }`}
+                title={`${l.label} (${installmentCount} conta(s) parcelada(s))`}
+              >
+                <span>{formatShortMonthTab(l.year, l.month)}</span>
+                {installmentCount > 0 && (
+                  <span
+                    className={`px-1.5 py-0.2 text-[10px] font-mono rounded ${
+                      isActive
+                        ? 'bg-emerald-500 text-slate-950 font-bold'
+                        : 'bg-white text-slate-600 border border-slate-200'
+                    }`}
+                  >
+                    {installmentCount}p
+                  </span>
+                )}
+              </button>
+            );
+          })}
+
+          {(() => {
+            const lastLedger = ledgers[ledgers.length - 1] || currentLedger;
+            const nextFromLast = getNextCalendarMonthInfo(
+              lastLedger.year,
+              lastLedger.month
+            );
+            return (
+              <button
+                type="button"
+                onClick={() => handleGenerateNextMonth(true)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-dashed border-emerald-400 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                title={`Criar aba de ${nextFromLast.label} com avanço automático de parcelas`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{nextFromLast.shortTab}</span>
+              </button>
+            );
+          })()}
+        </div>
+
+        <div className="w-full flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1 border-t border-slate-100">
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-slate-100 border border-slate-200 rounded-lg">
               <Calendar className="w-4 h-4 text-slate-600" />
@@ -1057,12 +1359,12 @@ export default function App() {
 
             <button
               type="button"
-              onClick={handleGenerateNextMonth}
+              onClick={() => handleGenerateNextMonth(false)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0 shadow-2xs"
-              title="Avança um mês atualizando parcelas automaticamente"
+              title="Avança para o próximo mês sincronizando e avançando todas as parcelas automaticamente"
             >
               <ArrowRightCircle className="w-4 h-4" />
-              Gerar Próximo Mês
+              Gerar / Avançar Próximo Mês
             </button>
 
             <button

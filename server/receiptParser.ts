@@ -100,17 +100,18 @@ function extractInstallmentsFromText(rawText: string): {
   isPerInstallmentAmount: boolean;
 } {
   const norm = normalizeText(rawText);
+  const cleanedForInstallments = norm
+    .replace(/\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/g, ' ')
+    .replace(/\b(?:dia|vence|vencimento)\s*(?:dia\s*)?\d{1,2}\/\d{1,2}\b/g, ' ');
 
-  const slashMatch = norm.match(/\b(?:parcela|parc\.?)?\s*(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})\b/);
+  const slashMatch = cleanedForInstallments.match(
+    /\b(?:parcela|parc\.?)?\s*(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})\b/
+  );
   if (slashMatch) {
     const curr = Number(slashMatch[1]);
     const tot = Number(slashMatch[2]);
     if (curr >= 1 && tot >= 2 && tot <= 120 && curr <= tot) {
-      const idx = slashMatch.index ?? 0;
-      const surrounding = norm.slice(Math.max(0, idx - 10), idx + slashMatch[0].length + 10);
-      if (!/\b(dia|vence|vencimento|em)\s+\d{1,2}\/\d{1,2}/.test(surrounding)) {
-        return { currentInstallment: curr, totalInstallments: tot, isPerInstallmentAmount: true };
-      }
+      return { currentInstallment: curr, totalInstallments: tot, isPerInstallmentAmount: true };
     }
   }
 

@@ -457,25 +457,180 @@ const MONTH_NAMES_PT = [
   'Dezembro',
 ];
 
-function shiftDateToMonth(isoDate: string, targetYear: number, targetMonth: number): string {
-  const parts = isoDate.split('-');
-  const originalDay = parts.length === 3 ? parseInt(parts[2], 10) : 1;
+const MONTH_SHORT_PT = [
+  'Jan',
+  'Fev',
+  'Mar',
+  'Abr',
+  'Mai',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Set',
+  'Out',
+  'Nov',
+  'Dez',
+];
+
+export function formatShortMonthTab(
+  yearOrLedger: number | Pick<MonthLedger, 'month' | 'year'>,
+  month?: number
+): string {
+  const y = typeof yearOrLedger === 'number' ? yearOrLedger : yearOrLedger.year;
+  const m =
+    typeof yearOrLedger === 'number' ? month || 1 : yearOrLedger.month;
+  const mName = MONTH_SHORT_PT[(m - 1 + 12) % 12] || 'Mês';
+  const yShort = String(y).slice(-2);
+  return `${mName}/${yShort}`;
+}
+
+export function getNextCalendarMonthInfo(year: number, month: number): {
+  year: number;
+  month: number;
+  monthKey: string;
+  label: string;
+  shortLabel: string;
+  shortTab: string;
+} {
+  const nextMonth = month === 12 ? 1 : month + 1;
+  const nextYear = month === 12 ? year + 1 : year;
+  const monthKey = `${nextYear}-${String(nextMonth).padStart(2, '0')}`;
+  const label = `${MONTH_NAMES_PT[nextMonth - 1]} de ${nextYear}`;
+  const shortLabel = `${MONTH_SHORT_PT[nextMonth - 1]}/${String(nextYear).slice(-2)}`;
+  return {
+    year: nextYear,
+    month: nextMonth,
+    monthKey,
+    label,
+    shortLabel,
+    shortTab: shortLabel,
+  };
+}
+
+export function shiftDateToMonth(isoDate: string, targetYear: number, targetMonth: number): string {
+  const parts = String(isoDate || '').split('-');
+  const originalDay = parts.length === 3 ? parseInt(parts[2], 10) || 10 : 10;
   const maxDaysInTarget = new Date(targetYear, targetMonth, 0).getDate();
-  const safeDay = Math.min(originalDay, maxDaysInTarget);
+  const safeDay = Math.min(Math.max(1, originalDay), maxDaysInTarget);
   return `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
 }
 
+export function getBaseExpenseId(id: string): string {
+  return String(id || '').replace(/(?:-\d{4}-\d{2})+$/, '');
+}
+
+export function buildMonthExpenseId(sourceId: string, targetMonthKey: string): string {
+  const base = getBaseExpenseId(sourceId).slice(0, 48);
+  return `${base}-${targetMonthKey}`;
+}
+
+export function extractInstallmentFromDescription(rawDesc: string): {
+  currentInstallment: number;
+  totalInstallments: number;
+} | null {
+  const raw = String(rawDesc || '').trim();
+  if (!raw) return null;
+
+  const withoutDates = raw
+    .replace(/\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/g, ' ')
+    .replace(/\b(?:dia|vence|vencimento|data)\s*(?:dia\s*)?\d{1,2}\/\d{1,2}\b/gi, ' ');
+
+  const slashMatch = withoutDates.match(
+    /(?:^|[\s(\[-])(?:parcela\s*|parc\.?\s*)?(\d{1,3})\s*(?:\/|de)\s*(\d{1,3})(?=$|[\s)\],.-])/i
+  );
+  if (slashMatch) {
+    const curr = parseInt(slashMatch[1], 10);
+    const tot = parseInt(slashMatch[2], 10);
+    if (curr >= 1 && tot >= 2 && tot <= 360 && curr <= tot) {
+      return { currentInstallment: curr, totalInstallments: tot };
+    }
+  }
+
+  const xMatch = withoutDates.match(
+    /\b(?:em\s+|parcelad[oa]\s*(?:em\s*)?)?(\d{1,2})\s*(?:x|vezes|parcelas)\b/i
+  );
+  if (xMatch) {
+    const tot = parseInt(xMatch[1], 10);
+    if (tot >= 2 && tot <= 120) {
+      return { currentInstallment: 1, totalInstallments: tot };
+    }
+  }
+
+  return null;
+}
+
+export function updateDescriptionInstallmentLabel(
+  description: string,
+  nextInstallment: number,
+  totalInstallments: number
+): string {
+  return String(description || '').replace(
+    /(\b(?:parcela\s*|parc\.?\s*)?)(\d{1,3})(\s*\/\s*)(\d{1,3})\b/i,
+    (full, prefix, _curr, sep, tot) => {
+      if (parseInt(tot, 10) === totalInstallments) {
+        return `${prefix}${nextInstallment}${sep}${totalInstallments}`;
+      }
+      return full;
+    }
+  );
+}
+
+function normalizeDescriptionForSeriesMatch(description: string): string {
+  return String(description || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\b(?:parcela\s*|parc\.?\s*)?\d{1,3}\s*(?:\/|de)\s*\d{1,3}\b/g, '')
+    .replace(/\b\d{1,2}\s*(?:x|vezes|parcelas)\b/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function isSameInstallmentSeries(expA: ExpenseItem, expB: ExpenseItem): boolean {
+  if (getBaseExpenseId(expA.id) === getBaseExpenseId(expB.id)) {
+    return true;
+  }
+  if (expA.blockId !== expB.blockId) return false;
+  const normA = normalizeDescriptionForSeriesMatch(expA.description);
+  const normB = normalizeDescriptionForSeriesMatch(expB.description);
+  if (!normA || normA !== normB) return false;
+  if (
+    expA.totalInstallments &&
+    expB.totalInstallments &&
+    expA.totalInstallments === expB.totalInstallments
+  ) {
+    return true;
+  }
+  return Math.abs(expA.amount - expB.amount) < 0.05;
+}
+
 export function generateNextMonthLedger(source: MonthLedger): MonthLedger {
-  const nextMonth = source.month === 12 ? 1 : source.month + 1;
-  const nextYear = source.month === 12 ? source.year + 1 : source.year;
-  const nextMonthKey = `${nextYear}-${String(nextMonth).padStart(2, '0')}`;
-  const nextLabel = `${MONTH_NAMES_PT[nextMonth - 1]} de ${nextYear}`;
+  const {
+    year: nextYear,
+    month: nextMonth,
+    monthKey: nextMonthKey,
+    label: nextLabel,
+  } = getNextCalendarMonthInfo(source.year, source.month);
 
   const effectiveBlocks = getEffectiveBlocks(source);
   const completedInstallmentsFromPrev: MonthLedger['completedInstallmentsFromPrev'] = [];
   const nextExpenses: ExpenseItem[] = [];
 
-  for (const exp of source.expenses) {
+  for (const rawExp of source.expenses) {
+    let exp = rawExp;
+    if (exp.currentInstallment === null || exp.totalInstallments === null) {
+      const inferred = extractInstallmentFromDescription(exp.description);
+      if (inferred) {
+        exp = {
+          ...exp,
+          currentInstallment: inferred.currentInstallment,
+          totalInstallments: inferred.totalInstallments,
+          isRecurringFixed: false,
+          boletoSubType: exp.blockId === 'outras' ? 'variavel' : exp.boletoSubType,
+        };
+      }
+    }
+
     const hasInstallments =
       exp.currentInstallment !== null &&
       exp.totalInstallments !== null &&
@@ -494,20 +649,36 @@ export function generateNextMonthLedger(source: MonthLedger): MonthLedger {
       }
 
       const nextInstallment = (exp.currentInstallment ?? 0) + 1;
+      const totInstallments = exp.totalInstallments!;
+      const cleanPrevNotes =
+        exp.notes && !exp.notes.includes('Última parcela') ? exp.notes : undefined;
+
       nextExpenses.push({
         ...exp,
-        id: `${exp.id}-${nextMonthKey}`,
+        id: buildMonthExpenseId(exp.id, nextMonthKey),
+        description: updateDescriptionInstallmentLabel(
+          exp.description,
+          nextInstallment,
+          totInstallments
+        ),
         dueDate: shiftDateToMonth(exp.dueDate, nextYear, nextMonth),
         currentInstallment: nextInstallment,
+        totalInstallments: totInstallments,
         status: 'Pendente',
+        isRecurringFixed: false,
+        boletoSubType: exp.blockId === 'outras' ? 'variavel' : exp.boletoSubType,
         notes:
-          nextInstallment === exp.totalInstallments
-            ? `Última parcela (${formatInstallment(nextInstallment, exp.totalInstallments)}) — encerra neste mês!`
-            : exp.notes,
+          nextInstallment === totInstallments
+            ? `Última parcela (${formatInstallment(nextInstallment, totInstallments)}) — encerra neste mês!`
+            : cleanPrevNotes,
       });
     } else {
-      // Se for gasto mensal avulso durante o mês e não recorrente, não repete no próximo mês
-      if (exp.boletoSubType === 'mensal' && !exp.isRecurringFixed) {
+      // Sem parcelas: apenas despesas fixas de Boletos e Fixas (ou a assinatura original Apple) repetem todo mês.
+      // Gastos mensais avulsos e compras à vista (sem parcelas) no cartão de crédito ficam somente no mês da compra.
+      const isFixedBoleto =
+        exp.blockId === 'outras' && getExpenseBoletoSubType(exp) === 'fixa';
+      const isLegacyFixedCard = exp.id.startsWith('exp-nubank-1');
+      if (!isFixedBoleto && !isLegacyFixedCard) {
         continue;
       }
 
@@ -522,7 +693,7 @@ export function generateNextMonthLedger(source: MonthLedger): MonthLedger {
 
       nextExpenses.push({
         ...exp,
-        id: `${exp.id}-${nextMonthKey}`,
+        id: buildMonthExpenseId(exp.id, nextMonthKey),
         dueDate: newDueDate,
         status: 'Pendente',
       });
@@ -531,7 +702,7 @@ export function generateNextMonthLedger(source: MonthLedger): MonthLedger {
 
   const nextIncomes = source.incomes.map((inc) => ({
     ...inc,
-    id: `${inc.id}-${nextMonthKey}`,
+    id: `${getBaseExpenseId(inc.id).slice(0, 48)}-${nextMonthKey}`,
     date: shiftDateToMonth(inc.date, nextYear, nextMonth),
   }));
 
@@ -547,3 +718,356 @@ export function generateNextMonthLedger(source: MonthLedger): MonthLedger {
     completedInstallmentsFromPrev,
   };
 }
+
+export function syncInstallmentsAcrossLedgers(
+  rawLedgers: MonthLedger[],
+  options?: {
+    ensureMonthsCountAhead?: { fromMonthKey: string; count: number };
+    editedExpense?: {
+      sourceMonthKey: string;
+      previousExpense?: ExpenseItem;
+      updatedExpense: ExpenseItem;
+    };
+  }
+): { ledgers: MonthLedger[]; changed: boolean } {
+  if (!Array.isArray(rawLedgers) || rawLedgers.length === 0) {
+    return { ledgers: [INITIAL_OCTOBER_2026], changed: false };
+  }
+
+  let changed = false;
+  const sorted: MonthLedger[] = [...rawLedgers]
+    .map((l) => ({
+      ...l,
+      incomes: Array.isArray(l.incomes) ? [...l.incomes] : [],
+      expenses: Array.isArray(l.expenses) ? [...l.expenses] : [],
+      customBlocks: getEffectiveBlocks(l),
+    }))
+    .sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+
+  if (
+    sorted.length === rawLedgers.length &&
+    sorted.some((l, idx) => l.monthKey !== rawLedgers[idx]?.monthKey)
+  ) {
+    changed = true;
+  }
+
+  // 1. Normalize any expense that has installment text in description (e.g. "1/6") but null currentInstallment,
+  // and fix legacy one-off card purchases that were marked isRecurringFixed: true without installments.
+  for (let i = 0; i < sorted.length; i++) {
+    const ledger = sorted[i];
+    const updatedExpenses = ledger.expenses.map((exp) => {
+      let nextExp = exp;
+      if (nextExp.currentInstallment === null || nextExp.totalInstallments === null) {
+        const inferred = extractInstallmentFromDescription(nextExp.description);
+        if (inferred) {
+          nextExp = {
+            ...nextExp,
+            currentInstallment: inferred.currentInstallment,
+            totalInstallments: inferred.totalInstallments,
+            isRecurringFixed: false,
+            boletoSubType: nextExp.blockId === 'outras' ? 'variavel' : nextExp.boletoSubType,
+          };
+          changed = true;
+        }
+      }
+      if (
+        nextExp.blockId !== 'outras' &&
+        nextExp.currentInstallment === null &&
+        nextExp.totalInstallments === null &&
+        nextExp.isRecurringFixed &&
+        !nextExp.id.startsWith('exp-nubank-1')
+      ) {
+        nextExp = {
+          ...nextExp,
+          isRecurringFixed: false,
+        };
+        changed = true;
+      }
+      return nextExp;
+    });
+    sorted[i] = { ...ledger, expenses: updatedExpenses };
+  }
+
+  // 2. If user just launched or edited a parcelada expense, ensure future months exist as requested (capped safely at 60 total ledgers)
+  if (options?.ensureMonthsCountAhead && options.ensureMonthsCountAhead.count > 0) {
+    const { fromMonthKey, count } = options.ensureMonthsCountAhead;
+    const startIdx = sorted.findIndex((l) => l.monthKey === fromMonthKey);
+    if (startIdx !== -1) {
+      let cursorLedger = sorted[startIdx];
+      const safeCount = Math.min(count, 24);
+      for (let step = 1; step <= safeCount; step++) {
+        if (sorted.length >= 55) break;
+        const nextInfo = getNextCalendarMonthInfo(cursorLedger.year, cursorLedger.month);
+        let existingNext = sorted.find((l) => l.monthKey === nextInfo.monthKey);
+        if (!existingNext) {
+          existingNext = generateNextMonthLedger(cursorLedger);
+          sorted.push(existingNext);
+          sorted.sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+          changed = true;
+        }
+        cursorLedger = existingNext;
+      }
+    }
+  }
+
+  // 3. If a specific expense was edited, update or trim its matching projections in future months
+  if (options?.editedExpense) {
+    const { sourceMonthKey, previousExpense, updatedExpense } = options.editedExpense;
+    const sourceLedger = sorted.find((l) => l.monthKey === sourceMonthKey);
+    if (sourceLedger) {
+      const refSeriesExp = previousExpense || updatedExpense;
+      for (let i = 0; i < sorted.length; i++) {
+        const targetLedger = sorted[i];
+        if (targetLedger.monthKey <= sourceMonthKey) continue;
+        const monthOffset =
+          (targetLedger.year - sourceLedger.year) * 12 +
+          (targetLedger.month - sourceLedger.month);
+        if (monthOffset <= 0) continue;
+
+        const hasInst =
+          updatedExpense.currentInstallment !== null &&
+          updatedExpense.totalInstallments !== null &&
+          updatedExpense.totalInstallments > 0;
+
+        const expectedInst = hasInst
+          ? (updatedExpense.currentInstallment ?? 1) + monthOffset
+          : null;
+
+        const nextExps: ExpenseItem[] = [];
+        for (const item of targetLedger.expenses) {
+          if (!isSameInstallmentSeries(refSeriesExp, item)) {
+            nextExps.push(item);
+            continue;
+          }
+          // If edited expense is no longer parcelada or exceeded totalInstallments, remove future projection
+          if (!hasInst || (expectedInst !== null && expectedInst > (updatedExpense.totalInstallments ?? 0))) {
+            changed = true;
+            continue;
+          }
+          const totInst = updatedExpense.totalInstallments!;
+          const instNum = expectedInst!;
+          const cleanNotes =
+            updatedExpense.notes && !updatedExpense.notes.includes('Última parcela')
+              ? updatedExpense.notes
+              : undefined;
+          nextExps.push({
+            ...item,
+            description: updateDescriptionInstallmentLabel(
+              updatedExpense.description,
+              instNum,
+              totInst
+            ),
+            amount: updatedExpense.amount,
+            blockId: updatedExpense.blockId,
+            category: updatedExpense.category,
+            boletoSubType:
+              updatedExpense.blockId === 'outras' ? 'variavel' : updatedExpense.boletoSubType,
+            dueDate: shiftDateToMonth(
+              updatedExpense.dueDate,
+              targetLedger.year,
+              targetLedger.month
+            ),
+            currentInstallment: instNum,
+            totalInstallments: totInst,
+            isRecurringFixed: false,
+            notes:
+              instNum === totInst
+                ? `Última parcela (${formatInstallment(instNum, totInst)}) — encerra neste mês!`
+                : cleanNotes,
+          });
+          changed = true;
+        }
+        sorted[i] = { ...targetLedger, expenses: nextExps };
+      }
+    }
+  }
+
+  // 4. Cascade forward from month[i] -> month[i+1]:
+  // Every installment expense with currentInstallment < totalInstallments MUST exist in month[i+1] with currentInstallment + 1!
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const currLedger = sorted[i];
+    const nextLedger = sorted[i + 1];
+    const expectedNextInfo = getNextCalendarMonthInfo(currLedger.year, currLedger.month);
+    if (nextLedger.monthKey !== expectedNextInfo.monthKey) {
+      continue;
+    }
+
+    // Merge customBlocks so any card/account created in currLedger is present in nextLedger
+    const currBlocks = getEffectiveBlocks(currLedger);
+    const nextBlocks = getEffectiveBlocks(nextLedger);
+    const missingBlocks = currBlocks.filter(
+      (cb) => !nextBlocks.some((nb) => nb.id === cb.id)
+    );
+    let mergedBlocks = nextBlocks;
+    if (missingBlocks.length > 0) {
+      const outrasBlk = nextBlocks.find((b) => b.id === 'outras');
+      const nonOutras = nextBlocks.filter((b) => b.id !== 'outras');
+      mergedBlocks = [
+        ...nonOutras,
+        ...missingBlocks,
+        ...(outrasBlk ? [outrasBlk] : []),
+      ];
+      changed = true;
+    }
+
+    const nextExpenses = [...nextLedger.expenses];
+    const completedList = Array.isArray(nextLedger.completedInstallmentsFromPrev)
+      ? [...nextLedger.completedInstallmentsFromPrev]
+      : [];
+    const currBaseIds = new Set(currLedger.expenses.map((e) => getBaseExpenseId(e.id)));
+
+    for (const exp of currLedger.expenses) {
+      const hasInstallments =
+        exp.currentInstallment !== null &&
+        exp.totalInstallments !== null &&
+        exp.totalInstallments > 0;
+
+      if (!hasInstallments) {
+        continue;
+      }
+
+      const currInst = exp.currentInstallment ?? 0;
+      const totInst = exp.totalInstallments ?? 0;
+
+      if (currInst >= totInst) {
+        const instLabel = formatInstallment(currInst, totInst);
+        const alreadyRecorded = completedList.some(
+          (c) => c.description === exp.description && c.installmentLabel === instLabel
+        );
+        if (!alreadyRecorded) {
+          const blkMeta = currBlocks.find((b) => b.id === exp.blockId);
+          completedList.push({
+            description: exp.description,
+            amount: exp.amount,
+            installmentLabel: instLabel,
+            blockTitle: blkMeta?.shortName || exp.blockId,
+          });
+          changed = true;
+        }
+        continue;
+      }
+
+      const expectedNextInst = currInst + 1;
+      const baseId = getBaseExpenseId(exp.id);
+      let matchIdx = nextExpenses.findIndex((c) => getBaseExpenseId(c.id) === baseId);
+      if (matchIdx === -1) {
+        matchIdx = nextExpenses.findIndex(
+          (c) => !currBaseIds.has(getBaseExpenseId(c.id)) && isSameInstallmentSeries(exp, c)
+        );
+      }
+
+      if (matchIdx === -1) {
+        const cleanPrevNotes =
+          exp.notes && !exp.notes.includes('Última parcela') ? exp.notes : undefined;
+        nextExpenses.push({
+          ...exp,
+          id: buildMonthExpenseId(exp.id, nextLedger.monthKey),
+          description: updateDescriptionInstallmentLabel(
+            exp.description,
+            expectedNextInst,
+            totInst
+          ),
+          dueDate: shiftDateToMonth(exp.dueDate, nextLedger.year, nextLedger.month),
+          currentInstallment: expectedNextInst,
+          totalInstallments: totInst,
+          status: 'Pendente',
+          isRecurringFixed: false,
+          boletoSubType: exp.blockId === 'outras' ? 'variavel' : exp.boletoSubType,
+          notes:
+            expectedNextInst === totInst
+              ? `Última parcela (${formatInstallment(expectedNextInst, totInst)}) — encerra neste mês!`
+              : cleanPrevNotes,
+        });
+        changed = true;
+      } else {
+        const existingItem = nextExpenses[matchIdx];
+        const expectedDesc = updateDescriptionInstallmentLabel(
+          existingItem.description,
+          expectedNextInst,
+          totInst
+        );
+        if (
+          existingItem.currentInstallment !== expectedNextInst ||
+          existingItem.totalInstallments !== totInst ||
+          existingItem.description !== expectedDesc
+        ) {
+          nextExpenses[matchIdx] = {
+            ...existingItem,
+            description: expectedDesc,
+            currentInstallment: expectedNextInst,
+            totalInstallments: totInst,
+            isRecurringFixed: false,
+            boletoSubType:
+              existingItem.blockId === 'outras' ? 'variavel' : existingItem.boletoSubType,
+            notes:
+              expectedNextInst === totInst
+                ? `Última parcela (${formatInstallment(expectedNextInst, totInst)}) — encerra neste mês!`
+                : existingItem.notes,
+          };
+          changed = true;
+        }
+      }
+    }
+
+    sorted[i + 1] = {
+      ...nextLedger,
+      customBlocks: mergedBlocks,
+      expenses: nextExpenses,
+      completedInstallmentsFromPrev: completedList,
+    };
+  }
+
+  return { ledgers: sorted, changed };
+}
+
+export function removeExpenseSeriesFromLedgers(
+  rawLedgers: MonthLedger[],
+  sourceMonthKey: string,
+  targetExpense: ExpenseItem
+): MonthLedger[] {
+  const hasInst =
+    targetExpense.currentInstallment !== null &&
+    targetExpense.totalInstallments !== null &&
+    targetExpense.totalInstallments > 0;
+
+  return rawLedgers.map((ledger) => {
+    if (ledger.monthKey === sourceMonthKey) {
+      return {
+        ...ledger,
+        expenses: ledger.expenses.filter((e) => e.id !== targetExpense.id),
+      };
+    }
+    if (!hasInst) {
+      return ledger;
+    }
+    if (ledger.monthKey > sourceMonthKey) {
+      // Remove unpaid future projections of this installment series
+      return {
+        ...ledger,
+        expenses: ledger.expenses.filter(
+          (e) => !(isSameInstallmentSeries(targetExpense, e) && e.status === 'Pendente')
+        ),
+      };
+    }
+    // For past months (< sourceMonthKey), cap totalInstallments = currentInstallment on the matching series
+    // so forward sync knows the installment series ended before sourceMonthKey and does not re-create it
+    return {
+      ...ledger,
+      expenses: ledger.expenses.map((e) => {
+        if (
+          isSameInstallmentSeries(targetExpense, e) &&
+          e.currentInstallment !== null &&
+          e.totalInstallments !== null &&
+          e.currentInstallment < e.totalInstallments
+        ) {
+          return {
+            ...e,
+            totalInstallments: e.currentInstallment,
+          };
+        }
+        return e;
+      }),
+    };
+  });
+}
+

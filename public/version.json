@@ -1,10 +1,11 @@
 {
-  "version": "3.0.0",
+  "version": "3.1.0",
   "releaseDate": "Versão Atual",
-  "title": "Visual Mais Limpo, Conexão WhatsApp Simplificada & Link Oficial GitHub/Vercel",
+  "title": "Abas de Cada Mês & Lançamento Automático de Parcelas Futuras",
   "changes": [
-    "Conexão WhatsApp Simplificada: Removidas caixas duplicadas, tutoriais antigos da Meta e botões de configuração já concluídos.",
-    "Link Oficial Definitivo: Tela de Instalação e instalador para PC sempre apontam para o link oficial publicado via GitHub/Vercel (domus-finan-as.vercel.app).",
-    "Barra Superior Mais Limpa: Removido excesso de textos e botões secundários no topo do aplicativo."
+    "Barra de Abas de Cada Mês: Navegue entre os meses (Out/26, Nov/26, Dez/26, Jan/27...) com 1 clique igual a abas de planilha.",
+    "Projeção Automática de Parcelas: Ao lançar ou editar uma conta parcelada, as parcelas seguintes são lançadas automaticamente nos meses seguintes com número da parcela atualizado.",
+    "Sincronização Inteligente entre Meses: Novas contas parceladas são sincronizadas automaticamente mesmo em meses futuros que já haviam sido abertos."
   ]
 }
+
