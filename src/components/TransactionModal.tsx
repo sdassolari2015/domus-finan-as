@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { X } from 'lucide-react';
+import { X, Plus, Pencil, Check } from 'lucide-react';
 import {
   AccountBlockId,
   BoletoSubType,
   ExpenseCategory,
+  ExpenseCategoryMeta,
   ExpenseItem,
   FamilyMember,
   IncomeItem,
@@ -11,9 +12,9 @@ import {
   PaymentStatus,
 } from '../types/finance';
 import {
-  EXPENSE_CATEGORIES,
   extractInstallmentFromDescription,
   getEffectiveBlocks,
+  getEffectiveCategories,
   getExpenseBoletoSubType,
 } from '../data/initialData';
 
@@ -29,6 +30,7 @@ interface TransactionModalProps {
   onClose: () => void;
   onSaveExpense: (expense: Omit<ExpenseItem, 'id'>, existingId?: string) => void;
   onSaveIncome: (income: Omit<IncomeItem, 'id'>, existingId?: string) => void;
+  onSaveCategory?: (category: ExpenseCategoryMeta, oldName?: string) => void;
 }
 
 export const TransactionModal: React.FC<TransactionModalProps> = ({
@@ -43,6 +45,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   onClose,
   onSaveExpense,
   onSaveIncome,
+  onSaveCategory,
 }) => {
   const [mode, setMode] = useState<'expense' | 'income'>(initialMode);
 
@@ -59,6 +62,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [totalInstallmentsStr, setTotalInstallmentsStr] = useState('12');
   const [notes, setNotes] = useState('');
 
+  // Inline quick category creation/edit states
+  const [catEditorMode, setCatEditorMode] = useState<'none' | 'create' | 'edit'>('none');
+  const [catEditorName, setCatEditorName] = useState('');
+
   // Income form states
   const [person, setPerson] = useState<FamilyMember>('Rodolfo');
   const [incDescription, setIncDescription] = useState('');
@@ -68,9 +75,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const effectiveBlocks = getEffectiveBlocks(ledger);
+  const effectiveCategories = getEffectiveCategories(ledger);
 
   useEffect(() => {
     setErrorMsg(null);
+    setCatEditorMode('none');
+    setCatEditorName('');
     if (editingExpense) {
       setMode('expense');
       setDescription(editingExpense.description);
@@ -413,20 +423,104 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Categoria para Relatório
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-medium text-slate-700">
+                      Categoria para Relatório
+                    </label>
+                    {onSaveCategory && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (catEditorMode === 'create') {
+                              setCatEditorMode('none');
+                            } else {
+                              setCatEditorMode('create');
+                              setCatEditorName('');
+                            }
+                          }}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded transition-colors"
+                          title="Criar nova categoria"
+                        >
+                          <Plus className="w-2.5 h-2.5" />
+                          Nova
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (catEditorMode === 'edit') {
+                              setCatEditorMode('none');
+                            } else {
+                              setCatEditorMode('edit');
+                              setCatEditorName(category);
+                            }
+                          }}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded transition-colors"
+                          title="Renomear categoria selecionada"
+                        >
+                          <Pencil className="w-2.5 h-2.5" />
+                          Editar
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <select
                     value={category}
-                    onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
+                    onChange={(e) => {
+                      setCategory(e.target.value as ExpenseCategory);
+                      if (catEditorMode === 'edit') {
+                        setCatEditorName(e.target.value);
+                      }
+                    }}
                     className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
                   >
-                    {EXPENSE_CATEGORIES.map((cat) => (
+                    {effectiveCategories.map((cat) => (
                       <option key={cat.name} value={cat.name}>
                         {cat.name}
                       </option>
                     ))}
                   </select>
+
+                  {onSaveCategory && catEditorMode !== 'none' && (
+                    <div className="mt-1.5 p-2 bg-slate-50 border border-slate-200 rounded-lg flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={catEditorName}
+                        onChange={(e) => setCatEditorName(e.target.value)}
+                        placeholder={
+                          catEditorMode === 'create'
+                            ? 'Nome da nova categoria...'
+                            : 'Novo nome da categoria...'
+                        }
+                        className="flex-1 min-w-0 px-2 py-1 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-slate-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const trimmed = catEditorName.trim();
+                          if (!trimmed) return;
+                          const currentMeta = effectiveCategories.find(
+                            (c) => c.name === category
+                          );
+                          const color =
+                            catEditorMode === 'edit' && currentMeta
+                              ? currentMeta.color
+                              : '#0D9488';
+                          onSaveCategory(
+                            { name: trimmed, color },
+                            catEditorMode === 'edit' ? category : undefined
+                          );
+                          setCategory(trimmed);
+                          setCatEditorMode('none');
+                          setCatEditorName('');
+                        }}
+                        className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded transition-colors shrink-0"
+                      >
+                        <Check className="w-3 h-3" />
+                        Salvar
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -477,6 +571,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {!hasInstallments && blockId === 'outras' && boletoSubType === 'fixa' && (
+                  <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 mt-1 leading-snug">
+                    <strong>Despesa Fixa Contínua:</strong> será repetida automaticamente em todos os meses seguintes. Só deixa de aparecer nos meses futuros se você apagá-la (sem apagar os meses passados).
+                  </p>
+                )}
 
                 {hasInstallments && (
                   <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-lg mt-2 space-y-2.5">

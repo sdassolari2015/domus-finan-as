@@ -20,6 +20,7 @@ import {
   AccountBlockId,
   AccountBlockMeta,
   BoletoSubType,
+  ExpenseCategoryMeta,
   ExpenseItem,
   IncomeItem,
   MonthLedger,
@@ -29,7 +30,9 @@ import {
   formatShortMonthTab,
   generateNextMonthLedger,
   getEffectiveBlocks,
+  getEffectiveCategories,
   getNextCalendarMonthInfo,
+  isRecurringFixedExpense,
   removeExpenseSeriesFromLedgers,
   syncInstallmentsAcrossLedgers,
 } from './data/initialData';
@@ -481,6 +484,119 @@ export default function App() {
     );
   };
 
+  // Create or edit/rename an expense category across all ledgers
+  const handleSaveCategory = (
+    categoryMeta: ExpenseCategoryMeta,
+    oldName?: string
+  ) => {
+    const trimmedName = categoryMeta.name.trim();
+    if (!trimmedName) return;
+
+    const taggedAction = withUserPrefix(
+      oldName
+        ? `Categoria editada: ${oldName} → ${trimmedName}`
+        : `Nova categoria criada: ${trimmedName}`
+    );
+
+    const nextLedgers = ledgers.map((l) => {
+      const currentCats = getEffectiveCategories(l);
+      let updatedCats: ExpenseCategoryMeta[];
+
+      if (oldName) {
+        const existsOld = currentCats.some((c) => c.name === oldName);
+        if (existsOld) {
+          updatedCats = currentCats.map((c) =>
+            c.name === oldName ? { name: trimmedName, color: categoryMeta.color } : c
+          );
+        } else {
+          updatedCats = [...currentCats, { name: trimmedName, color: categoryMeta.color }];
+        }
+      } else {
+        const existsSame = currentCats.some(
+          (c) => c.name.toLowerCase() === trimmedName.toLowerCase()
+        );
+        updatedCats = existsSame
+          ? currentCats.map((c) =>
+              c.name.toLowerCase() === trimmedName.toLowerCase()
+                ? { name: trimmedName, color: categoryMeta.color }
+                : c
+            )
+          : [...currentCats, { name: trimmedName, color: categoryMeta.color }];
+      }
+
+      const updatedExpenses =
+        oldName && oldName !== trimmedName
+          ? l.expenses.map((exp) =>
+              exp.category === oldName ? { ...exp, category: trimmedName } : exp
+            )
+          : l.expenses;
+
+      return {
+        ...l,
+        customCategories: updatedCats,
+        expenses: updatedExpenses,
+      };
+    });
+
+    setLedgers(nextLedgers);
+    setCloudStatus('saving');
+    setLastCloudAction(taggedAction);
+    setLastCloudTime(new Date());
+
+    saveHouseholdStateToCloud(nextLedgers, currentLedger.monthKey, taggedAction)
+      .then(() => setCloudStatus('synced'))
+      .catch(() => setCloudStatus('error'));
+
+    showToast(
+      oldName
+        ? `Categoria "${oldName}" atualizada para "${trimmedName}" em todos os lançamentos!`
+        : `Nova categoria "${trimmedName}" criada e sincronizada na nuvem!`
+    );
+  };
+
+  // Delete an expense category and move any using expenses to fallback category
+  const handleDeleteCategory = (categoryName: string) => {
+    const currentCats = getEffectiveCategories(currentLedger);
+    if (currentCats.length <= 1) {
+      showToast('Mantenha pelo menos uma categoria cadastrada.');
+      return;
+    }
+
+    const fallbackCategory =
+      currentCats.find((c) => c.name !== categoryName)?.name ||
+      'Outros & Jurídico';
+
+    const taggedAction = withUserPrefix(`Categoria removida: ${categoryName}`);
+
+    const nextLedgers = ledgers.map((l) => {
+      const cats = getEffectiveCategories(l).filter(
+        (c) => c.name !== categoryName
+      );
+      return {
+        ...l,
+        customCategories: cats,
+        expenses: l.expenses.map((exp) =>
+          exp.category === categoryName
+            ? { ...exp, category: fallbackCategory }
+            : exp
+        ),
+      };
+    });
+
+    setLedgers(nextLedgers);
+    setCloudStatus('saving');
+    setLastCloudAction(taggedAction);
+    setLastCloudTime(new Date());
+
+    saveHouseholdStateToCloud(nextLedgers, currentLedger.monthKey, taggedAction)
+      .then(() => setCloudStatus('synced'))
+      .catch(() => setCloudStatus('error'));
+
+    showToast(
+      `Categoria "${categoryName}" removida (gastos vinculados movidos para "${fallbackCategory}").`
+    );
+  };
+
   const handleSelectMonth = (newMonthKey: string) => {
     setActiveMonthKey(newMonthKey);
     const target = ledgers.find((l) => l.monthKey === newMonthKey);
@@ -677,9 +793,12 @@ export default function App() {
       target.currentInstallment !== null &&
       target.totalInstallments !== null &&
       target.totalInstallments > 0;
+    const isFixed = isRecurringFixedExpense(target);
     showToast(
       isInstallment
         ? `Parcelamento "${target.description}" removido deste mês e das abas futuras pendentes.`
+        : isFixed
+        ? `Despesa fixa "${target.description}" apagada deste mês (${currentLedger.label}) e dos meses futuros (histórico passado preservado).`
         : `Despesa "${target.description}" removida da nuvem.`
     );
   };
@@ -1526,7 +1645,12 @@ export default function App() {
         )}
 
         {activeTab === 'reports' && (
-          <ReportsTab ledger={currentLedger} summary={summary} />
+          <ReportsTab
+            ledger={currentLedger}
+            summary={summary}
+            onSaveCategory={handleSaveCategory}
+            onDeleteCategory={handleDeleteCategory}
+          />
         )}
       </main>
 
@@ -1569,6 +1693,7 @@ export default function App() {
         }}
         onSaveExpense={handleSaveExpense}
         onSaveIncome={handleSaveIncome}
+        onSaveCategory={handleSaveCategory}
       />
 
       {/* Modal for Installing on Notebook / Direct Link / Portable Cloud App & Backup */}

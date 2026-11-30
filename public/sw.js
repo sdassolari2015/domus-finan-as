@@ -1,4 +1,4 @@
-const CACHE_NAME = 'domus-standalone-cache-v3.1.0';
+const CACHE_NAME = 'domus-standalone-cache-v3.2.0';
 
 const PRECACHE_URLS = [
   '/standalone/index.html',

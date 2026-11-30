@@ -1,11 +1,10 @@
 {
-  "version": "3.1.0",
+  "version": "3.2.0",
   "releaseDate": "Versão Atual",
-  "title": "Abas de Cada Mês & Lançamento Automático de Parcelas Futuras",
+  "title": "Despesas Fixas Contínuas, Relatório Resumido do Mês & Criação/Edição de Categorias",
   "changes": [
-    "Barra de Abas de Cada Mês: Navegue entre os meses (Out/26, Nov/26, Dez/26, Jan/27...) com 1 clique igual a abas de planilha.",
-    "Projeção Automática de Parcelas: Ao lançar ou editar uma conta parcelada, as parcelas seguintes são lançadas automaticamente nos meses seguintes com número da parcela atualizado.",
-    "Sincronização Inteligente entre Meses: Novas contas parceladas são sincronizadas automaticamente mesmo em meses futuros que já haviam sido abertos."
+    "Ciclo de Despesas Fixas Contínuo: Toda despesa fixa se repete automaticamente todos os meses e só deixa de aparecer nos meses futuros se você apagá-la (sem apagar os meses passados).",
+    "Quadro de Relatório Resumido do Mês (Entradas vs. Gastos): Novo quadro acima do Saldo Devedor em Relatórios mostrando se os gastos ficaram dentro ou acima do saldo que entrou no mês.",
+    "Criar e Editar Categorias dos Gastos: Crie novas categorias ou renomeie categorias existentes na aba Relatórios ou diretamente ao lançar uma despesa."
   ]
 }
-

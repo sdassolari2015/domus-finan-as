@@ -227,6 +227,13 @@ function sanitizeLedgerList(ledgers: MonthLedger[]): MonthLedger[] {
         kind: b.kind === 'conta' ? 'conta' : b.kind === 'boletos' ? 'boletos' : 'cartao',
       }));
     }
+    if (Array.isArray(ledger.customCategories) && ledger.customCategories.length > 0) {
+      item.customCategories = ledger.customCategories.slice(0, 50).map((cat) => ({
+        name: String(cat.name || 'Outros & Jurídico').trim().slice(0, 60),
+        color: String(cat.color || '#64748B').trim().slice(0, 20),
+        description: String(cat.description || 'Categoria personalizada').trim().slice(0, 140),
+      }));
+    }
     if (ledger.generatedFrom) {
       item.generatedFrom = String(ledger.generatedFrom).slice(0, 64);
     }

@@ -2,18 +2,13 @@ export type AccountBlockId = string;
 
 export type BoletoSubType = 'fixa' | 'mensal' | 'variavel';
 
-export type ExpenseCategory =
-  | 'Consórcios & Patrimônio'
-  | 'Financeiro & Cartões'
-  | 'Moradia & Financiamento'
-  | 'Utilidades (Luz & Água)'
-  | 'Transporte & Veículos'
-  | 'Lazer & Clube'
-  | 'Internet & Telefonia'
-  | 'Educação & Filhos'
-  | 'Associações & Saúde'
-  | 'Assinaturas & Serviços'
-  | 'Outros & Jurídico';
+export type ExpenseCategory = string;
+
+export interface ExpenseCategoryMeta {
+  name: ExpenseCategory;
+  color: string;
+  description?: string;
+}
 
 export type PaymentStatus = 'Pendente' | 'Pago';
 
@@ -61,6 +56,7 @@ export interface MonthLedger {
   incomes: IncomeItem[];
   expenses: ExpenseItem[];
   customBlocks?: AccountBlockMeta[];
+  customCategories?: ExpenseCategoryMeta[];
   generatedFrom?: string;
   completedInstallmentsFromPrev?: {
     description: string;
@@ -69,3 +65,4 @@ export interface MonthLedger {
     blockTitle: string;
   }[];
 }
+

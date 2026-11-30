@@ -5,14 +5,24 @@ export interface AppReleaseNote {
   changes: string[];
 }
 
-export const CURRENT_APP_VERSION = '3.1.0';
+export const CURRENT_APP_VERSION = '3.2.0';
 export const PERMANENT_APP_LINK = 'https://domus-finan-as.vercel.app';
-export const STANDALONE_CACHE_NAME = 'domus-standalone-cache-v3.1.0';
+export const STANDALONE_CACHE_NAME = 'domus-standalone-cache-v3.2.0';
 
 export const APP_RELEASES: AppReleaseNote[] = [
   {
-    version: '3.1.0',
+    version: '3.2.0',
     releaseDate: 'Versão Atual',
+    title: 'Despesas Fixas Contínuas, Relatório Resumido do Mês & Criação/Edição de Categorias',
+    changes: [
+      'Ciclo de Despesas Fixas Contínuo: Toda despesa fixa se repete automaticamente todos os meses e nunca some ao virar o mês. Ao apagar uma despesa fixa no mês atual, ela some deste mês em diante nos lançamentos futuros sem apagar os meses passados.',
+      'Quadro de Relatório Resumido do Mês (Entradas vs. Gastos): Novo painel no topo da aba Relatórios (acima do Saldo Devedor) comparando o total que entrou com o total gasto no mês para ver imediatamente se sobrou saldo ou se os gastos superaram as entradas.',
+      'Criar e Editar Categorias dos Gastos: Crie novas categorias ou edite/renomeie as categorias existentes tanto na aba Relatórios quanto diretamente dentro da janela de Novo Lançamento / Editar Despesa.',
+    ],
+  },
+  {
+    version: '3.1.0',
+    releaseDate: 'Versão Anterior',
     title: 'Abas de Cada Mês & Lançamento Automático de Parcelas Futuras',
     changes: [
       'Barra de Abas de Cada Mês: Navegue entre os meses (Out/26, Nov/26, Dez/26, Jan/27...) com 1 clique igual a abas de planilha e veja o contador de contas parceladas em cada mês.',

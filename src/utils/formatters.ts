@@ -39,6 +39,8 @@ export interface FinancialSummary {
   totalExpenses: number;
   totalPaidExpenses: number;
   totalPendingExpenses: number;
+  totalPaid: number;
+  totalPending: number;
   cashBalanceCurrent: number;
   familyProjectedBalance: number;
   fixedOutrasTotal: number;
@@ -47,8 +49,14 @@ export interface FinancialSummary {
   allFixedTotal: number;
   allInstallmentTotal: number;
   commitmentRatio: number;
+  expenseToIncomeRatio: number;
   savingsCapacityRatio: number;
   paidProgressRatio: number;
+  incomeByPerson: {
+    Rodolfo: number;
+    Viviane: number;
+    Família: number;
+  };
   blockTotals: Record<
     AccountBlockId,
     {
@@ -64,6 +72,16 @@ export interface FinancialSummary {
 
 export function calculateFinancialSummary(ledger: MonthLedger): FinancialSummary {
   const totalIncome = ledger.incomes.reduce((acc, item) => acc + item.amount, 0);
+  const incomeByPerson = {
+    Rodolfo: 0,
+    Viviane: 0,
+    Família: 0,
+  };
+  for (const inc of ledger.incomes) {
+    if (inc.person === 'Rodolfo') incomeByPerson.Rodolfo += inc.amount;
+    else if (inc.person === 'Viviane') incomeByPerson.Viviane += inc.amount;
+    else incomeByPerson.Família += inc.amount;
+  }
 
   const effectiveBlocks = getEffectiveBlocks(ledger);
   const blockTotals: FinancialSummary['blockTotals'] = {};
@@ -149,6 +167,8 @@ export function calculateFinancialSummary(ledger: MonthLedger): FinancialSummary
     totalExpenses,
     totalPaidExpenses,
     totalPendingExpenses,
+    totalPaid: totalPaidExpenses,
+    totalPending: totalPendingExpenses,
     cashBalanceCurrent,
     familyProjectedBalance,
     fixedOutrasTotal,
@@ -157,8 +177,10 @@ export function calculateFinancialSummary(ledger: MonthLedger): FinancialSummary
     allFixedTotal,
     allInstallmentTotal,
     commitmentRatio,
+    expenseToIncomeRatio: commitmentRatio,
     savingsCapacityRatio,
     paidProgressRatio,
+    incomeByPerson,
     blockTotals,
     finishingThisMonth,
     finishingThisMonthTotal,
