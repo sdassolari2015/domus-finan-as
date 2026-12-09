@@ -1,10 +1,9 @@
 {
-  "version": "3.2.0",
+  "version": "3.3.0",
   "releaseDate": "Versão Atual",
-  "title": "Despesas Fixas Contínuas, Relatório Resumido do Mês & Criação/Edição de Categorias",
+  "title": "Alteração de Renda Deste Mês em Diante & Login Google Obrigatório Sempre ao Abrir",
   "changes": [
-    "Ciclo de Despesas Fixas Contínuo: Toda despesa fixa se repete automaticamente todos os meses e só deixa de aparecer nos meses futuros se você apagá-la (sem apagar os meses passados).",
-    "Quadro de Relatório Resumido do Mês (Entradas vs. Gastos): Novo quadro acima do Saldo Devedor em Relatórios mostrando se os gastos ficaram dentro ou acima do saldo que entrou no mês.",
-    "Criar e Editar Categorias dos Gastos: Crie novas categorias ou renomeie categorias existentes na aba Relatórios ou diretamente ao lançar uma despesa."
+    "Alterar Renda Deste Mês em Diante ou Somente no Mês: Ao alterar qualquer uma das entradas de renda (Salário PM, Pró-labore, Salário da Viviane ou Depilação), o app pergunta se deseja atualizar daquele mês em diante ou somente naquele mês.",
+    "Login Google Sempre Obrigatório ao Abrir: O aplicativo nunca entra automaticamente — toda vez que for aberto, solicita o login com Conta Google autorizada."
   ]
 }

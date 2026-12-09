@@ -1166,6 +1166,97 @@ export function syncInstallmentsAcrossLedgers(
   return { ledgers: sorted, changed };
 }
 
+export function isSameIncomeSeries(
+  incA: { id: string; person: string; description: string },
+  incB: { id: string; person: string; description: string }
+): boolean {
+  if (getBaseExpenseId(incA.id) === getBaseExpenseId(incB.id)) {
+    return true;
+  }
+  if (incA.person !== incB.person) return false;
+  const normA = normalizeDescriptionForSeriesMatch(incA.description);
+  const normB = normalizeDescriptionForSeriesMatch(incB.description);
+  return Boolean(normA && normA === normB);
+}
+
+export function applyIncomeChangeAcrossLedgers(
+  rawLedgers: MonthLedger[],
+  sourceMonthKey: string,
+  incomeData: Omit<MonthLedger['incomes'][0], 'id'>,
+  existingId: string | undefined,
+  scope: 'this_month' | 'this_and_future'
+): MonthLedger[] {
+  const sourceLedger = rawLedgers.find((l) => l.monthKey === sourceMonthKey);
+  const previousIncome = existingId
+    ? sourceLedger?.incomes.find((i) => i.id === existingId)
+    : undefined;
+
+  const targetId = existingId || `inc-${Date.now()}`;
+  const updatedSourceIncome = {
+    ...incomeData,
+    id: targetId,
+  };
+  const referenceForSeries = previousIncome || updatedSourceIncome;
+
+  return rawLedgers.map((ledger) => {
+    if (ledger.monthKey < sourceMonthKey) {
+      return ledger;
+    }
+
+    if (ledger.monthKey === sourceMonthKey) {
+      const existsInCurrent = existingId
+        ? ledger.incomes.some((inc) => inc.id === existingId)
+        : false;
+      return {
+        ...ledger,
+        incomes: existsInCurrent
+          ? ledger.incomes.map((inc) =>
+              inc.id === existingId ? updatedSourceIncome : inc
+            )
+          : [...ledger.incomes, updatedSourceIncome],
+      };
+    }
+
+    // Future months (> sourceMonthKey)
+    if (scope !== 'this_and_future') {
+      return ledger;
+    }
+
+    let matched = false;
+    const updatedFutureIncomes = ledger.incomes.map((inc) => {
+      if (
+        isSameIncomeSeries(referenceForSeries, inc) ||
+        isSameIncomeSeries(updatedSourceIncome, inc)
+      ) {
+        matched = true;
+        return {
+          ...inc,
+          person: incomeData.person,
+          description: incomeData.description,
+          amount: incomeData.amount,
+          date: shiftDateToMonth(incomeData.date, ledger.year, ledger.month),
+        };
+      }
+      return inc;
+    });
+
+    if (!matched) {
+      updatedFutureIncomes.push({
+        id: buildMonthExpenseId(targetId, ledger.monthKey),
+        person: incomeData.person,
+        description: incomeData.description,
+        amount: incomeData.amount,
+        date: shiftDateToMonth(incomeData.date, ledger.year, ledger.month),
+      });
+    }
+
+    return {
+      ...ledger,
+      incomes: updatedFutureIncomes,
+    };
+  });
+}
+
 export function removeExpenseSeriesFromLedgers(
   rawLedgers: MonthLedger[],
   sourceMonthKey: string,
@@ -1251,5 +1342,6 @@ export function removeExpenseSeriesFromLedgers(
     return ledger;
   });
 }
+
 
 

@@ -5,14 +5,23 @@ export interface AppReleaseNote {
   changes: string[];
 }
 
-export const CURRENT_APP_VERSION = '3.2.0';
+export const CURRENT_APP_VERSION = '3.3.0';
 export const PERMANENT_APP_LINK = 'https://domus-finan-as.vercel.app';
-export const STANDALONE_CACHE_NAME = 'domus-standalone-cache-v3.2.0';
+export const STANDALONE_CACHE_NAME = 'domus-standalone-cache-v3.3.0';
 
 export const APP_RELEASES: AppReleaseNote[] = [
   {
-    version: '3.2.0',
+    version: '3.3.0',
     releaseDate: 'Versão Atual',
+    title: 'Alteração de Renda Deste Mês em Diante & Login Google Obrigatório Sempre ao Abrir',
+    changes: [
+      'Alterar Renda Deste Mês em Diante ou Somente no Mês: Ao alterar qualquer entrada de renda (Salário PM, Pró-labore, Salário da Viviane ou Depilação — clicando direto no valor na tabela ou pelo botão de editar), o app pergunta se você deseja atualizar daquele mês em diante ou somente naquele mês.',
+      'Login Google Sempre Obrigatório ao Abrir: O aplicativo nunca entra automaticamente sem confirmar o login — toda vez que for aberto, exibe a tela para entrar com a Conta Google autorizada.',
+    ],
+  },
+  {
+    version: '3.2.0',
+    releaseDate: 'Versão Anterior',
     title: 'Despesas Fixas Contínuas, Relatório Resumido do Mês & Criação/Edição de Categorias',
     changes: [
       'Ciclo de Despesas Fixas Contínuo: Toda despesa fixa se repete automaticamente todos os meses e nunca some ao virar o mês. Ao apagar uma despesa fixa no mês atual, ela some deste mês em diante nos lançamentos futuros sem apagar os meses passados.',

@@ -6,6 +6,10 @@ import {
   Edit3,
   Trash2,
   Search,
+  Check,
+  X,
+  CalendarRange,
+  Calendar,
 } from 'lucide-react';
 import {
   AccountBlockId,
@@ -19,11 +23,17 @@ import {
   formatInstallment,
 } from '../utils/formatters';
 import { getEffectiveBlocks, getExpenseBoletoSubType } from '../data/initialData';
+import { IncomeUpdateScope } from './TransactionModal';
 
 interface OverviewTabProps {
   ledger: MonthLedger;
   summary: FinancialSummary;
   onEditIncome: (income: IncomeItem) => void;
+  onQuickSaveIncome?: (
+    income: Omit<IncomeItem, 'id'>,
+    existingId: string,
+    scope: IncomeUpdateScope
+  ) => void;
   onDeleteIncome: (incomeId: string) => void;
   onOpenNewModal: (mode: 'expense' | 'income', blockId?: AccountBlockId) => void;
   onNavigateTab: (
@@ -36,12 +46,59 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   ledger,
   summary,
   onEditIncome,
+  onQuickSaveIncome,
   onDeleteIncome,
   onOpenNewModal,
   onNavigateTab,
 }) => {
   const [scheduleFilter, setScheduleFilter] = useState<'all' | 'Pendente' | 'Pago'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Quick inline editing of income values + confirmation dialog
+  const [inlineEditingId, setInlineEditingId] = useState<string | null>(null);
+  const [inlineAmountStr, setInlineAmountStr] = useState<string>('');
+  const [pendingScopeConfirm, setPendingScopeConfirm] = useState<{
+    income: IncomeItem;
+    newAmount: number;
+  } | null>(null);
+
+  const startInlineEdit = (inc: IncomeItem) => {
+    setInlineEditingId(inc.id);
+    setInlineAmountStr(inc.amount.toFixed(2).replace('.', ','));
+    setPendingScopeConfirm(null);
+  };
+
+  const commitInlineEditPrompt = (inc: IncomeItem) => {
+    const normalized = inlineAmountStr.replace(/\s/g, '').replace(/\./g, '').replace(',', '.');
+    const fallbackNorm = inlineAmountStr.replace(/\s/g, '').replace(',', '.');
+    const parsed = inlineAmountStr.includes(',') ? parseFloat(normalized) : parseFloat(fallbackNorm);
+    if (isNaN(parsed) || parsed <= 0) {
+      setInlineEditingId(null);
+      return;
+    }
+    if (Math.abs(parsed - inc.amount) < 0.005) {
+      setInlineEditingId(null);
+      return;
+    }
+    setInlineEditingId(null);
+    setPendingScopeConfirm({ income: inc, newAmount: parsed });
+  };
+
+  const handleConfirmInlineScope = (scope: IncomeUpdateScope) => {
+    if (!pendingScopeConfirm || !onQuickSaveIncome) return;
+    const { income, newAmount } = pendingScopeConfirm;
+    onQuickSaveIncome(
+      {
+        person: income.person,
+        description: income.description,
+        amount: newAmount,
+        date: income.date,
+      },
+      income.id,
+      scope
+    );
+    setPendingScopeConfirm(null);
+  };
 
   const effectiveBlocks = getEffectiveBlocks(ledger);
   const cardAndAccountBlocks = effectiveBlocks.filter((b) => b.group === 'cartao_conta');
@@ -188,6 +245,53 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           </button>
         </div>
 
+        {/* Caixa de Confirmação ao Alterar Valor de Entrada (Salário / Pró-labore / Depilação) */}
+        {pendingScopeConfirm && (
+          <div className="px-6 py-4 bg-emerald-50 border-b border-emerald-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <p className="text-xs font-bold text-emerald-950">
+                Alterar o valor de &ldquo;{pendingScopeConfirm.income.description}&rdquo; ({pendingScopeConfirm.income.person}) de{' '}
+                <span className="font-mono line-through text-slate-500">
+                  {formatCurrency(pendingScopeConfirm.income.amount)}
+                </span>{' '}
+                para{' '}
+                <span className="font-mono text-emerald-800">
+                  {formatCurrency(pendingScopeConfirm.newAmount)}
+                </span>
+                :
+              </p>
+              <p className="text-xs text-emerald-900">
+                Deseja aplicar este novo valor de <strong>{ledger.label} em diante</strong> (atualizando automaticamente todos os lançamentos seguintes) ou <strong>somente neste mês</strong>?
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleConfirmInlineScope('this_and_future')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors shadow-2xs whitespace-nowrap"
+              >
+                <CalendarRange className="w-3.5 h-3.5" />
+                Alterar Deste Mês em Diante
+              </button>
+              <button
+                type="button"
+                onClick={() => handleConfirmInlineScope('this_month')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-slate-800 bg-white hover:bg-slate-50 border border-emerald-300 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <Calendar className="w-3.5 h-3.5 text-emerald-700" />
+                Somente em {ledger.label}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingScopeConfirm(null)}
+                className="px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead className="bg-slate-100/60 border-b border-slate-200 text-xs font-semibold text-slate-600">
@@ -196,7 +300,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 <th className="py-2.5 px-4">Fonte / Informações</th>
                 <th className="py-2.5 px-4">Data</th>
                 <th className="py-2.5 px-4 text-right">Participação</th>
-                <th className="py-2.5 px-6 text-right">Valor</th>
+                <th className="py-2.5 px-6 text-right">Valor (clique p/ alterar)</th>
                 <th className="py-2.5 px-6 text-right">Ações</th>
               </tr>
             </thead>
@@ -213,6 +317,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                     summary.totalIncome > 0
                       ? ((inc.amount / summary.totalIncome) * 100).toFixed(1)
                       : '0.0';
+                  const isInlineEditing = inlineEditingId === inc.id;
                   return (
                     <tr key={inc.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-2.5 px-6 font-semibold text-slate-900">
@@ -228,7 +333,53 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                         {share}%
                       </td>
                       <td className="py-2.5 px-6 font-mono tabular-nums text-right font-bold text-emerald-700">
-                        {formatCurrency(inc.amount)}
+                        {isInlineEditing ? (
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <span className="text-slate-500 font-normal">R$</span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              autoFocus
+                              value={inlineAmountStr}
+                              onChange={(e) => setInlineAmountStr(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  commitInlineEditPrompt(inc);
+                                } else if (e.key === 'Escape') {
+                                  setInlineEditingId(null);
+                                }
+                              }}
+                              className="w-28 px-2 py-1 text-xs font-mono text-right text-slate-900 bg-white border border-emerald-500 rounded focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => commitInlineEditPrompt(inc)}
+                              className="p-1 text-white bg-emerald-700 hover:bg-emerald-800 rounded"
+                              title="Confirmar novo valor"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setInlineEditingId(null)}
+                              className="p-1 text-slate-500 hover:text-slate-800 bg-slate-100 rounded"
+                              title="Cancelar"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => startInlineEdit(inc)}
+                            className="inline-flex items-center gap-1.5 px-2 py-1 -mr-2 rounded-md hover:bg-emerald-50 text-emerald-700 font-bold transition-colors"
+                            title="Clique para alterar o valor desta renda"
+                          >
+                            <span>{formatCurrency(inc.amount)}</span>
+                            <Edit3 className="w-3 h-3 text-emerald-600/70" />
+                          </button>
+                        )}
                       </td>
                       <td className="py-2.5 px-6 text-right">
                         <div className="inline-flex items-center gap-1">
@@ -236,7 +387,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                             type="button"
                             onClick={() => onEditIncome(inc)}
                             className="p-1 text-slate-400 hover:text-slate-800 rounded transition-colors"
-                            title="Editar entrada"
+                            title="Editar entrada completa"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>

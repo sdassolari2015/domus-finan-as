@@ -27,6 +27,7 @@ import {
 } from './types/finance';
 import {
   INITIAL_OCTOBER_2026,
+  applyIncomeChangeAcrossLedgers,
   formatShortMonthTab,
   generateNextMonthLedger,
   getEffectiveBlocks,
@@ -46,7 +47,7 @@ import { OverviewTab } from './components/OverviewTab';
 import { CardsAccountsTab } from './components/CardsAccountsTab';
 import { BoletosPixTab } from './components/BoletosPixTab';
 import { ReportsTab } from './components/ReportsTab';
-import { TransactionModal } from './components/TransactionModal';
+import { TransactionModal, IncomeUpdateScope } from './components/TransactionModal';
 import { InstallNotebookModal } from './components/InstallNotebookModal';
 import {
   LoginScreen,
@@ -101,6 +102,7 @@ export default function App() {
   });
   const [loggedUser, setLoggedUser] = useState<LoggedUserSession | null>(null);
   const [unauthorizedUser, setUnauthorizedUser] = useState<UnauthorizedGoogleUser | null>(null);
+  const [manualLoginConfirmed, setManualLoginConfirmed] = useState(false);
   const [accessModalOpen, setAccessModalOpen] = useState(false);
 
   const [ledgers, setLedgers] = useState<MonthLedger[]>(() => {
@@ -205,13 +207,15 @@ export default function App() {
     return () => unsubAccess();
   }, []);
 
-  // 3. Enforce strict whitelist gating whenever auth user or approved list changes
+  // 3. Enforce strict whitelist gating AND require explicit Google login on every app open (never enter automatically)
   useEffect(() => {
     if (!authReady || !accessControlLoaded) return;
 
-    if (!firebaseUser || !firebaseUser.email) {
+    if (!manualLoginConfirmed || !firebaseUser || !firebaseUser.email) {
       setLoggedUser(null);
-      setUnauthorizedUser(null);
+      if (!manualLoginConfirmed) {
+        setUnauthorizedUser(null);
+      }
       return;
     }
 
@@ -253,7 +257,7 @@ export default function App() {
         }),
       };
     });
-  }, [authReady, accessControlLoaded, firebaseUser, accessControl]);
+  }, [authReady, accessControlLoaded, manualLoginConfirmed, firebaseUser, accessControl]);
 
   // 4. Real-time Cloud Financial Sync — ONLY active after authenticated & approved Google login
   useEffect(() => {
@@ -293,8 +297,9 @@ export default function App() {
     };
   }, [loggedUser?.email]);
 
-  // Triggered right after Google popup sign-in to verify freshly from server
+  // Triggered right after explicit Google popup/redirect sign-in to verify freshly from server
   const handleGoogleAuthCompleted = async () => {
+    setManualLoginConfirmed(true);
     const freshAccess = await fetchAccessControlState();
     setAccessControl(freshAccess);
     setAccessControlLoaded(true);
@@ -373,6 +378,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    setManualLoginConfirmed(false);
     await signOutFirebase();
     setLoggedUser(null);
     setUnauthorizedUser(null);
@@ -805,32 +811,49 @@ export default function App() {
 
   const handleSaveIncome = (
     incomeData: Omit<IncomeItem, 'id'>,
-    existingId?: string
+    existingId?: string,
+    scope: IncomeUpdateScope = 'this_month'
   ) => {
-    if (existingId) {
-      mutateAndSyncCurrentLedger(
-        (ledger) => ({
-          ...ledger,
-          incomes: ledger.incomes.map((inc) =>
-            inc.id === existingId ? { ...incomeData, id: existingId } : inc
-          ),
-        }),
-        `Entrada editada: ${incomeData.person} - ${incomeData.description}`
-      );
-      showToast(`Entrada "${incomeData.description}" atualizada na nuvem.`);
-    } else {
-      const newId = `inc-${Date.now()}`;
-      mutateAndSyncCurrentLedger(
-        (ledger) => ({
-          ...ledger,
-          incomes: [...ledger.incomes, { ...incomeData, id: newId }],
-        }),
-        `Nova entrada: ${incomeData.person} - ${incomeData.description} (${formatCurrency(
-          incomeData.amount
-        )})`
-      );
-      showToast(`Entrada "${incomeData.description}" salva na nuvem.`);
-    }
+    const nextLedgers = applyIncomeChangeAcrossLedgers(
+      ledgers,
+      currentLedger.monthKey,
+      incomeData,
+      existingId,
+      scope
+    );
+
+    const taggedAction = withUserPrefix(
+      scope === 'this_and_future'
+        ? `Renda atualizada (${currentLedger.label} em diante): ${incomeData.person} - ${incomeData.description} (${formatCurrency(
+            incomeData.amount
+          )})`
+        : existingId
+        ? `Entrada editada (${currentLedger.label}): ${incomeData.person} - ${incomeData.description} (${formatCurrency(
+            incomeData.amount
+          )})`
+        : `Nova entrada (${currentLedger.label}): ${incomeData.person} - ${incomeData.description} (${formatCurrency(
+            incomeData.amount
+          )})`
+    );
+
+    setLedgers(nextLedgers);
+    setCloudStatus('saving');
+    setLastCloudAction(taggedAction);
+    setLastCloudTime(new Date());
+
+    saveHouseholdStateToCloud(nextLedgers, currentLedger.monthKey, taggedAction)
+      .then(() => setCloudStatus('synced'))
+      .catch(() => setCloudStatus('error'));
+
+    showToast(
+      scope === 'this_and_future'
+        ? `Recebimento "${incomeData.description}" (${formatCurrency(
+            incomeData.amount
+          )}) atualizado em ${currentLedger.label} e em todos os meses seguintes automaticamente!`
+        : `Recebimento "${incomeData.description}" (${formatCurrency(
+            incomeData.amount
+          )}) atualizado somente em ${currentLedger.label}.`
+    );
   };
 
   const handleDeleteIncome = (incomeId: string) => {
@@ -1602,6 +1625,9 @@ export default function App() {
               setEditingExpense(null);
               setModalOpen(true);
             }}
+            onQuickSaveIncome={(incomeData, existingId, scope) =>
+              handleSaveIncome(incomeData, existingId, scope)
+            }
             onDeleteIncome={handleDeleteIncome}
             onOpenNewModal={openNewTransactionModal}
             onNavigateTab={handleNavigateTab}

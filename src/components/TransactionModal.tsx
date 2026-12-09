@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Plus, Pencil, Check } from 'lucide-react';
+import { X, Plus, Pencil, Check, CalendarRange, Calendar } from 'lucide-react';
 import {
   AccountBlockId,
   BoletoSubType,
@@ -17,6 +17,9 @@ import {
   getEffectiveCategories,
   getExpenseBoletoSubType,
 } from '../data/initialData';
+import { formatCurrency } from '../utils/formatters';
+
+export type IncomeUpdateScope = 'this_month' | 'this_and_future';
 
 interface TransactionModalProps {
   isOpen: boolean;
@@ -29,7 +32,11 @@ interface TransactionModalProps {
   editingIncome?: IncomeItem | null;
   onClose: () => void;
   onSaveExpense: (expense: Omit<ExpenseItem, 'id'>, existingId?: string) => void;
-  onSaveIncome: (income: Omit<IncomeItem, 'id'>, existingId?: string) => void;
+  onSaveIncome: (
+    income: Omit<IncomeItem, 'id'>,
+    existingId?: string,
+    scope?: IncomeUpdateScope
+  ) => void;
   onSaveCategory?: (category: ExpenseCategoryMeta, oldName?: string) => void;
 }
 
@@ -71,6 +78,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [incDescription, setIncDescription] = useState('');
   const [incAmountStr, setIncAmountStr] = useState('');
   const [incDate, setIncDate] = useState(defaultDueDate);
+  const [pendingIncomeConfirm, setPendingIncomeConfirm] = useState<{
+    person: FamilyMember;
+    description: string;
+    amount: number;
+    date: string;
+    existingId?: string;
+  } | null>(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -81,6 +95,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setErrorMsg(null);
     setCatEditorMode('none');
     setCatEditorName('');
+    setPendingIncomeConfirm(null);
     if (editingExpense) {
       setMode('expense');
       setDescription(editingExpense.description);
@@ -258,17 +273,31 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         return;
       }
 
-      onSaveIncome(
-        {
-          person,
-          description: incDescription.trim(),
-          amount: parsedIncAmount,
-          date: incDate,
-        },
-        editingIncome?.id
-      );
-      onClose();
+      // Show confirmation prompt asking if the user wants to update only this month or this month and all future months
+      setPendingIncomeConfirm({
+        person,
+        description: incDescription.trim(),
+        amount: parsedIncAmount,
+        date: incDate,
+        existingId: editingIncome?.id,
+      });
     }
+  };
+
+  const handleConfirmIncomeScope = (scope: IncomeUpdateScope) => {
+    if (!pendingIncomeConfirm) return;
+    onSaveIncome(
+      {
+        person: pendingIncomeConfirm.person,
+        description: pendingIncomeConfirm.description,
+        amount: pendingIncomeConfirm.amount,
+        date: pendingIncomeConfirm.date,
+      },
+      pendingIncomeConfirm.existingId,
+      scope
+    );
+    setPendingIncomeConfirm(null);
+    onClose();
   };
 
   return (
@@ -708,7 +737,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     type="text"
                     placeholder="Ex: Salário PM, Pró-labore..."
                     value={incDescription}
-                    onChange={(e) => setIncDescription(e.target.value)}
+                    onChange={(e) => {
+                      setIncDescription(e.target.value);
+                      if (pendingIncomeConfirm) setPendingIncomeConfirm(null);
+                    }}
                     className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
                 </div>
@@ -722,11 +754,47 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     inputMode="decimal"
                     placeholder="0,00"
                     value={incAmountStr}
-                    onChange={(e) => setIncAmountStr(e.target.value)}
+                    onChange={(e) => {
+                      setIncAmountStr(e.target.value);
+                      if (pendingIncomeConfirm) setPendingIncomeConfirm(null);
+                    }}
                     className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
                   />
                 </div>
               </div>
+
+              {pendingIncomeConfirm && (
+                <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-xl space-y-3">
+                  <div className="space-y-1">
+                    <p className="text-xs font-bold text-emerald-950">
+                      Como você deseja aplicar a alteração desta entrada ({pendingIncomeConfirm.person} — {pendingIncomeConfirm.description}:{' '}
+                      <span className="font-mono">{formatCurrency(pendingIncomeConfirm.amount)}</span>)?
+                    </p>
+                    <p className="text-[11px] text-emerald-900 leading-relaxed">
+                      Escolha se quer atualizar o valor deste recebimento de <strong>{ledger.label} em diante</strong> (alterando automaticamente todos os lançamentos seguintes) ou <strong>somente neste mês</strong>:
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmIncomeScope('this_and_future')}
+                      className="flex items-center justify-center gap-1.5 py-2.5 px-3 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-lg transition-colors shadow-2xs"
+                    >
+                      <CalendarRange className="w-4 h-4 shrink-0" />
+                      <span>Deste Mês em Diante</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmIncomeScope('this_month')}
+                      className="flex items-center justify-center gap-1.5 py-2.5 px-3 bg-white hover:bg-slate-50 text-slate-800 border border-emerald-300 text-xs font-bold rounded-lg transition-colors"
+                    >
+                      <Calendar className="w-4 h-4 shrink-0 text-emerald-700" />
+                      <span>Somente em {ledger.label}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </>
           )}
 
@@ -738,12 +806,14 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             >
               Cancelar
             </button>
-            <button
-              type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
-            >
-              Salvar Lançamento
-            </button>
+            {!pendingIncomeConfirm && (
+              <button
+                type="submit"
+                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
+              >
+                Salvar Lançamento
+              </button>
+            )}
           </div>
         </form>
       </div>
